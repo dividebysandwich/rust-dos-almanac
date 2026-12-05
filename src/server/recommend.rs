@@ -8,7 +8,9 @@
 
 use super::entities::{blessing, game, game_version, report, report_setting, user};
 use super::error::Result;
-use crate::model::{Platform, Rating, RatingSummary, Recommendation, RecommendationSource, RecommendedSetting, ReportNote, Scope};
+use crate::model::{
+    LaunchInfo, Platform, Rating, RatingSummary, Recommendation, RecommendationSource, RecommendedSetting, ReportNote, Scope,
+};
 use crate::settings_schema;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use std::collections::{BTreeMap, HashMap};
@@ -117,8 +119,40 @@ async fn votes_for(db: &DatabaseConnection, reports: &[report::Model]) -> Result
         .collect())
 }
 
-fn ini_of(settings: &[RecommendedSetting]) -> String {
-    settings_schema::to_ini(settings.iter().map(|s| (s.section.as_str(), s.key.as_str(), s.value.as_str())))
+/// The settings as a config fragment, then the launch's section or notes
+/// (`LaunchInfo::to_ini`) after a blank line.
+fn ini_of(settings: &[RecommendedSetting], launch: Option<&LaunchInfo>) -> String {
+    let mut ini = settings_schema::to_ini(settings.iter().map(|s| (s.section.as_str(), s.key.as_str(), s.value.as_str())));
+    let launch = launch.map(LaunchInfo::to_ini).unwrap_or_default();
+    if !launch.is_empty() {
+        if !ini.is_empty() && !ini.ends_with("\n\n") {
+            ini.push('\n');
+        }
+        ini.push_str(&launch);
+    }
+    ini
+}
+
+/// How Rust-DOS starts the game, and the version that says so: the
+/// requested version's launch; without one, the launch every visible
+/// version that has one agrees on, from no version in particular. None
+/// when they differ: Rust-DOS then has the player pick the version.
+pub fn launch_for(
+    versions: &[(i32, bool, Option<LaunchInfo>)],
+    version_id: Option<i32>,
+) -> (Option<LaunchInfo>, Option<i64>) {
+    if let Some(id) = version_id {
+        let launch = versions.iter().find(|(v, _, _)| *v == id).and_then(|(_, _, l)| l.clone());
+        let from = launch.as_ref().map(|_| i64::from(id));
+        return (launch, from);
+    }
+    let mut known = versions.iter().filter(|(_, hidden, _)| !hidden).filter_map(|(_, _, l)| l.as_ref());
+    let Some(first) = known.next() else { return (None, None) };
+    if known.all(|l| l == first) {
+        (Some(first.clone()), None)
+    } else {
+        (None, None)
+    }
 }
 
 /// A Windows program needs Rust-DOS's built-in Windows: without
@@ -150,12 +184,11 @@ pub fn wants_windows(version: Option<Option<Platform>>, game_platforms: &[Option
     !known.is_empty() && known.iter().all(|p| p.is_windows())
 }
 
-async fn platform_windows(db: &DatabaseConnection, game: &game::Model, version_id: Option<i32>) -> Result<bool> {
-    let versions = game_version::Entity::find().filter(game_version::Column::GameId.eq(game.id)).all(db).await?;
+fn platform_windows(versions: &[game_version::Model], version_id: Option<i32>) -> bool {
     let platform = |v: &game_version::Model| v.platform.as_deref().and_then(Platform::parse);
     let version = version_id.map(|id| versions.iter().find(|v| v.id == id).and_then(platform));
     let all: Vec<Option<Platform>> = versions.iter().filter(|v| !v.hidden).map(platform).collect();
-    Ok(wants_windows(version, &all))
+    wants_windows(version, &all)
 }
 
 /// At most this many reports' notes come with a consensus.
@@ -186,7 +219,10 @@ fn notes_of<'a>(reports: impl IntoIterator<Item = &'a report::Model>) -> Vec<Rep
 
 /// The recommendation for `game`, for one version or for any.
 pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: Option<i32>) -> Result<Recommendation> {
-    let windows = platform_windows(db, game, version_id).await?;
+    let versions = game_version::Entity::find().filter(game_version::Column::GameId.eq(game.id)).all(db).await?;
+    let windows = platform_windows(&versions, version_id);
+    let launches: Vec<(i32, bool, Option<LaunchInfo>)> = versions.iter().map(|v| (v.id, v.hidden, v.launch())).collect();
+    let (launch, launch_version_id) = launch_for(&launches, version_id);
     let reports = report::Entity::find()
         .filter(report::Column::GameId.eq(game.id))
         .filter(report::Column::Hidden.eq(false))
@@ -226,9 +262,11 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
             scope: if key == 0 { Scope::Game } else { Scope::Version },
             source: RecommendationSource::Blessed { report_id: r.id.into(), blessed_by },
             rating,
-            ini: ini_of(&settings),
+            ini: ini_of(&settings, launch.as_ref()),
             settings,
             notes: notes_of([r]),
+            launch,
+            launch_version_id,
         });
     }
 
@@ -249,9 +287,11 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         scope,
         source: if !reported { RecommendationSource::None } else { RecommendationSource::Consensus { reports: voters } },
         rating,
-        ini: ini_of(&settings),
+        ini: ini_of(&settings, launch.as_ref()),
         settings,
         notes,
+        launch,
+        launch_version_id,
     })
 }
 
@@ -345,6 +385,22 @@ mod tests {
         imply_platform(&mut r, true);
         assert_eq!(r.len(), 1);
         assert_eq!((value_of(&r, "win32").value.as_str(), value_of(&r, "win32").implied), ("false", false));
+    }
+
+    #[test]
+    fn the_launch_comes_from_the_version_or_what_the_versions_agree_on() {
+        let l = |game: &str| Some(LaunchInfo { game: Some(game.into()), ..Default::default() });
+        let (a, b) = (l(r"C:\A\A.EXE"), l(r"C:\B\B.EXE"));
+        let versions = [(1, false, a.clone()), (2, false, None), (3, false, a.clone())];
+        assert_eq!(launch_for(&versions, Some(1)), (a.clone(), Some(1)));
+        assert_eq!(launch_for(&versions, Some(2)), (None, None));
+        assert_eq!(launch_for(&versions, None), (a.clone(), None), "versions without one don't count");
+        let versions = [(1, false, a.clone()), (2, false, b.clone())];
+        assert_eq!(launch_for(&versions, None), (None, None));
+        assert_eq!(launch_for(&versions, Some(2)), (b, Some(2)));
+        let versions = [(1, false, a.clone()), (2, true, l(r"C:\SPAM.EXE"))];
+        assert_eq!(launch_for(&versions, None), (a, None), "hidden versions don't count");
+        assert_eq!(launch_for(&[], None), (None, None));
     }
 
     #[test]

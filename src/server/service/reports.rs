@@ -49,6 +49,14 @@ fn settings(map: &SettingsMap) -> Result<Vec<(String, String, String)>> {
     settings_schema::normalize_all(map).map_err(Error::Invalid)
 }
 
+fn set_launch(m: &mut report::ActiveModel, launch: Option<&LaunchInfo>) {
+    let l = launch.cloned().unwrap_or_default();
+    m.launch_game = Set(l.game);
+    m.launch_installer = Set(l.installer);
+    m.launch_kind = Set(l.kind.map(|k| k.as_str().to_string()));
+    m.launch_notes = Set(l.notes);
+}
+
 async fn write_settings(db: &impl ConnectionTrait, report_id: i32, settings: Vec<(String, String, String)>) -> Result<()> {
     report_setting::Entity::delete_many().filter(report_setting::Column::ReportId.eq(report_id)).exec(db).await?;
     for (section, key, value) in settings {
@@ -90,6 +98,7 @@ pub async fn infos(db: &DatabaseConnection, actor: &Actor, reports: Vec<report::
             let mut s = settings.remove(&r.id).unwrap_or_default();
             s.sort_by_key(|x| settings_schema::order(&x.section, &x.key));
             Some(ReportInfo {
+                launch: if actor.is_staff() { r.launch() } else { None },
                 id: r.id.into(),
                 game_id: r.game_id.into(),
                 version_id: r.version_id.map(i64::from),
@@ -141,6 +150,7 @@ pub async fn get(db: &DatabaseConnection, actor: &Actor, id: i64) -> Result<Repo
 /// same game: a key has a report on each game it reported, as one profile
 /// can run several games. A report staff blessed stays as they blessed
 /// it: the key moves to a new report instead. A hidden one stays hidden.
+/// The report's launch fills in its version's when that has none.
 pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result<ReportSaved> {
     let db = &state.db;
     let g = find_visible(db, actor, input.game.trim()).await?;
@@ -156,6 +166,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
     let owner_key = key_hash(input.key.as_deref())?;
     let year = games::year(input.year)?;
     let publisher = games::opt_text("publisher", input.publisher.as_deref(), 200)?;
+    let launch = games::checked_launch(input.launch.as_ref())?;
     let before = match &owner_key {
         Some(k) => {
             report::Entity::find()
@@ -186,6 +197,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
             m.rust_dos_version = Set(rdv);
             m.source_hash = Set(actor.source.clone());
             m.updated_at = Set(t);
+            set_launch(&mut m, launch.as_ref());
             (m.update(&txn).await?, true)
         }
         before => {
@@ -194,7 +206,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
                 m.owner_key = Set(None);
                 m.update(&txn).await?;
             }
-            let r = report::ActiveModel {
+            let mut r = report::ActiveModel {
                 game_id: Set(g.id),
                 version_id: Set(version_id),
                 rating: Set(input.rating.as_str().into()),
@@ -208,14 +220,19 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
                 created_at: Set(t),
                 updated_at: Set(t),
                 ..Default::default()
-            }
-            .insert(&txn)
-            .await?;
-            (r, false)
+            };
+            set_launch(&mut r, launch.as_ref());
+            (r.insert(&txn).await?, false)
         }
     };
     write_settings(&txn, r.id, settings).await?;
     games::fill_in(&txn, &g, owner_key.as_deref(), year, publisher.as_deref()).await?;
+    // A hidden report (one staff hid, replaced by its key) teaches nothing.
+    if let (Some(vid), Some(l)) = (version_id, &launch)
+        && !r.hidden
+    {
+        games::fill_launch(&txn, vid, l).await?;
+    }
     games::touch(&txn, g.id).await?;
     txn.commit().await?;
     let report = infos(db, actor, vec![r]).await?.pop().ok_or(Error::NotFound)?;

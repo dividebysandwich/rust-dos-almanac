@@ -87,6 +87,40 @@ pub fn normalize_ra(v: &str) -> Result<String> {
     hex_field("archive hash", Some(v), 32, false)?.ok_or_else(|| Error::invalid("archive hash is empty"))
 }
 
+/// A launch as stored (`LaunchInfo::checked`); None for none, or one with
+/// no field set.
+pub(super) fn checked_launch(launch: Option<&LaunchInfo>) -> Result<Option<LaunchInfo>> {
+    Ok(launch.map(LaunchInfo::checked).transpose().map_err(Error::Invalid)?.flatten())
+}
+
+fn set_launch(m: &mut game_version::ActiveModel, launch: Option<LaunchInfo>) {
+    let l = launch.unwrap_or_default();
+    m.launch_game = Set(l.game);
+    m.launch_installer = Set(l.installer);
+    m.launch_kind = Set(l.kind.map(|k| k.as_str().to_string()));
+    m.launch_notes = Set(l.notes);
+}
+
+/// A report's launch, already checked, for the version `version_id`: it
+/// fills in the version's when that has none, so the first player to
+/// start the game teaches the almanac its paths. Once the version has a
+/// launch, only staff and the version's adder change it.
+pub(super) async fn fill_launch(
+    db: &impl sea_orm::ConnectionTrait,
+    version_id: i32,
+    launch: &LaunchInfo,
+) -> Result<()> {
+    let Some(v) = game_version::Entity::find_by_id(version_id).one(db).await? else {
+        return Ok(());
+    };
+    if v.launch().is_none() {
+        let mut m = v.into_active_model();
+        set_launch(&mut m, Some(launch.clone()));
+        m.update(db).await?;
+    }
+    Ok(())
+}
+
 fn platform_of(v: &game_version::Model) -> Option<Platform> {
     v.platform.as_deref().and_then(Platform::parse)
 }
@@ -229,6 +263,7 @@ pub async fn detail(db: &DatabaseConnection, actor: &Actor, g: game::Model) -> R
             .into_iter()
             .map(|v| VersionInfo {
                 id: v.id.into(),
+                launch: v.launch(),
                 rating: by_version.remove(&v.id).unwrap_or_default(),
                 platform: platform_of(&v),
                 files: files.remove(&v.id).unwrap_or_default(),
@@ -272,12 +307,13 @@ async fn insert_version<C: sea_orm::ConnectionTrait>(
     let label = text("version label", &v.label, 100)?;
     let files = checked_files(&v.files)?;
     let ra = v.ra_md5.as_deref().filter(|s| !s.trim().is_empty()).map(normalize_ra).transpose()?;
+    let launch = checked_launch(v.launch.as_ref())?;
     if let Some(ra) = &ra
         && version_archive::Entity::find().filter(version_archive::Column::RaMd5.eq(ra.as_str())).one(db).await?.is_some()
     {
         return Err(Error::Conflict("that archive hash already belongs to a version".into()));
     }
-    let version = game_version::ActiveModel {
+    let mut version = game_version::ActiveModel {
         game_id: Set(game_id),
         label: Set(label),
         hidden: Set(false),
@@ -286,9 +322,9 @@ async fn insert_version<C: sea_orm::ConnectionTrait>(
         source_hash: Set((!actor.is_staff()).then(|| actor.source.clone())),
         created_at: Set(now()),
         ..Default::default()
-    }
-    .insert(db)
-    .await?;
+    };
+    set_launch(&mut version, launch);
+    let version = version.insert(db).await?;
     for f in files {
         version_file::ActiveModel {
             version_id: Set(version.id),
@@ -404,6 +440,7 @@ pub async fn add_version(state: &AppState, actor: &Actor, slug: &str, input: New
     // Validate before spending the budget, so typos don't cost a write.
     text("version label", &input.label, 100)?;
     checked_files(&input.files)?;
+    checked_launch(input.launch.as_ref())?;
     let owner_key = key_hash(input.key.as_deref())?;
     actor.spend_write(state)?;
     let txn = db.begin().await?;
@@ -477,8 +514,8 @@ pub async fn update(state: &AppState, actor: &Actor, slug: &str, patch: GamePatc
 }
 
 /// Staff may change anything; whoever added the version, with its key,
-/// may change its label, platform, files and archive hashes until staff
-/// edit it.
+/// may change its label, platform, files, archive hashes and launch until
+/// staff edit it.
 pub async fn update_version(state: &AppState, actor: &Actor, version_id: i64, patch: VersionPatch) -> Result<VersionInfo> {
     let db = &state.db;
     let v = game_version::Entity::find_by_id(id32(version_id)?).one(db).await?.ok_or(Error::NotFound)?;
@@ -495,6 +532,10 @@ pub async fn update_version(state: &AppState, actor: &Actor, version_id: i64, pa
     let files = match &patch.files {
         Some(f) if owner => Some(checked_files(f)?),
         Some(f) => Some(f.iter().map(normalize_file).collect::<Result<Vec<_>>>()?),
+        None => None,
+    };
+    let launch = match &patch.launch {
+        Some(l) => Some(checked_launch(l.as_ref())?),
         None => None,
     };
     if owner {
@@ -517,6 +558,10 @@ pub async fn update_version(state: &AppState, actor: &Actor, version_id: i64, pa
     if let Some(p) = patch.platform {
         m.platform = Set(p.map(|p| p.as_str().to_string()));
         changes.push("platform");
+    }
+    if let Some(l) = launch {
+        set_launch(&mut m, l);
+        changes.push("launch");
     }
     m.update(&txn).await?;
     if let Some(files) = files {

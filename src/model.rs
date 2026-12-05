@@ -258,6 +258,211 @@ pub struct VersionInfo {
     /// RetroAchievements-style archive hashes, as Rust-DOS computes them.
     pub ra_md5: Vec<String>,
     pub rating: RatingSummary,
+    /// How Rust-DOS starts this version; None when nobody said.
+    #[serde(default)]
+    pub launch: Option<LaunchInfo>,
+}
+
+/// Whether a version's `[launch]` paths start it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchKind {
+    /// Rust-DOS's `[launch]`, with `game` and `installer`, starts it.
+    Structured,
+    /// It needs more than the two paths (a menu program on the CD, a batch
+    /// file, a `SET`): `notes` says what, for a person to write the
+    /// `[autoexec]` from.
+    Custom,
+}
+
+impl LaunchKind {
+    pub const ALL: [LaunchKind; 2] = [LaunchKind::Structured, LaunchKind::Custom];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LaunchKind::Structured => "structured",
+            LaunchKind::Custom => "custom",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "structured" => Some(LaunchKind::Structured),
+            "custom" => Some(LaunchKind::Custom),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LaunchKind::Structured => "Rust-DOS's [launch] starts it",
+            LaunchKind::Custom => "Needs its own [autoexec]",
+        }
+    }
+}
+
+/// The program a version starts with and the installer that puts it there,
+/// as DOS paths for Rust-DOS's `[launch]` section. The almanac keeps only
+/// these paths and the notes: Rust-DOS writes the commands itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchInfo {
+    /// The game's program, such as `C:\PROGRA~1\MICROS~1\MONSTE~1\MONSTER.EXE`.
+    #[serde(default)]
+    pub game: Option<String>,
+    /// The installer, such as `D:\SETUP.EXE`; None for a game that needs no
+    /// install.
+    #[serde(default)]
+    pub installer: Option<String>,
+    #[serde(default)]
+    pub kind: Option<LaunchKind>,
+    /// What a custom launch needs, or anything else worth knowing.
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+/// Most characters a path in `LaunchInfo` may have.
+pub const MAX_LAUNCH_PATH: usize = 260;
+/// Most characters `LaunchInfo::notes` may have.
+pub const MAX_LAUNCH_NOTES: usize = 2000;
+
+/// `value` as a DOS path to a file, as Rust-DOS's `[launch]` takes it
+/// (`dos_path` in its `src/launch.rs`): a drive, `:\`, then the path;
+/// forward slashes read as backslashes; in upper case. No whitespace, as
+/// `IF EXIST` takes the path as one word, none of the characters DOS names
+/// can't hold, and no `\` at the end. Rust-DOS refuses all of these, so the
+/// almanac never hands out a path it would refuse. Beyond what Rust-DOS
+/// checks, the path is printable ASCII and at most 260 characters.
+pub fn dos_path(value: &str) -> Result<String, String> {
+    let shown = value.trim();
+    let path = shown.trim_matches('"').replace('/', "\\").to_ascii_uppercase();
+    let bytes = path.as_bytes();
+    if bytes.len() < 4
+        || !bytes[0].is_ascii_alphabetic()
+        || bytes[1] != b':'
+        || bytes[2] != b'\\'
+    {
+        return Err(format!(
+            "'{shown}' isn't a full DOS path, such as C:\\GAME\\GAME.EXE"
+        ));
+    }
+    if path.contains(char::is_whitespace) {
+        return Err(format!(
+            "'{shown}' has a space: write its folders' short names (PROGRA~1 for Program Files)"
+        ));
+    }
+    if path.chars().count() > MAX_LAUNCH_PATH {
+        return Err(format!(
+            "'{shown}' is longer than {MAX_LAUNCH_PATH} characters"
+        ));
+    }
+    if !path.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(format!(
+            "'{shown}' has a character that isn't printable ASCII"
+        ));
+    }
+    // The drive's colon is the only one a full path holds.
+    if let Some(c) = path[2..].chars().find(|c| r#"*?"<>|,;=+[]:"#.contains(*c)) {
+        return Err(format!("'{shown}' has a '{c}', which DOS names can't hold"));
+    }
+    if path.ends_with('\\') {
+        return Err(format!("'{shown}' is a folder, not a program"));
+    }
+    Ok(path)
+}
+
+impl LaunchInfo {
+    /// The launch as stored: paths checked with `dos_path`, empty fields
+    /// None, and None for the whole when no field is set. A structured
+    /// launch needs `game`; a custom one needs `notes`; with an installer,
+    /// `game` needs its extension, as Rust-DOS tests for it before it runs
+    /// the installer.
+    pub fn checked(&self) -> Result<Option<LaunchInfo>, String> {
+        let path = |field: &str, v: &Option<String>| {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(|v| dos_path(v).map_err(|e| format!("launch {field}: {e}")))
+                .transpose()
+        };
+        let game = path("game", &self.game)?;
+        let installer = path("installer", &self.installer)?;
+        let notes = match self.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            None => None,
+            Some(n) if n.chars().count() > MAX_LAUNCH_NOTES => {
+                return Err(format!(
+                    "the launch notes are longer than {MAX_LAUNCH_NOTES} characters"
+                ));
+            }
+            Some(n) if n.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) => {
+                return Err("the launch notes contain control characters".into());
+            }
+            Some(n) => Some(n.replace("\r\n", "\n")),
+        };
+        let out = LaunchInfo { game, installer, kind: self.kind, notes };
+        if out == LaunchInfo::default() {
+            return Ok(None);
+        }
+        match out.kind {
+            Some(LaunchKind::Structured) if out.game.is_none() => {
+                return Err("a structured launch needs the game's program".into());
+            }
+            Some(LaunchKind::Custom) if out.notes.is_none() => {
+                return Err("a custom launch needs notes on what it needs".into());
+            }
+            _ => {}
+        }
+        if let (Some(game), Some(_)) = (&out.game, &out.installer) {
+            let name = game.rsplit('\\').next().unwrap_or("");
+            if !name.contains('.') {
+                return Err(format!(
+                    "launch game: {game} needs its extension (.EXE), as Rust-DOS tests for it \
+                     before it runs the installer"
+                ));
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// The `[launch]` section, or comment lines, a configuration fragment
+    /// gets: a structured launch gives `[launch]` with `game=` and
+    /// `installer=`; a custom one only its notes, as `#` lines, for a
+    /// person to write the `[autoexec]` from. Notes come as `#` lines before
+    /// a structured section too. Empty when there is nothing to write.
+    pub fn to_ini(&self) -> String {
+        let mut out = String::new();
+        let notes = |out: &mut String| {
+            for line in self.notes.iter().flat_map(|n| n.lines()) {
+                let line = line.trim_end();
+                out.push_str(&if line.is_empty() { "#\n".into() } else { format!("# {line}\n") });
+            }
+        };
+        match (self.kind, &self.game) {
+            (Some(LaunchKind::Structured), Some(game)) => {
+                notes(&mut out);
+                out.push_str(&format!("[launch]\ngame={game}\n"));
+                if let Some(installer) = &self.installer {
+                    out.push_str(&format!("installer={installer}\n"));
+                }
+            }
+            (Some(LaunchKind::Custom), _) if self.notes.is_some() => {
+                out.push_str("# [launch]: this game needs its own [autoexec]:\n");
+                notes(&mut out);
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+/// For a field that is set, cleared with `null`, or left alone when it is
+/// missing: `#[serde(default, deserialize_with = "set_or_clear")]` on an
+/// `Option<Option<T>>`. Without it, serde reads `null` as missing.
+fn set_or_clear<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -304,6 +509,9 @@ pub struct ReportInfo {
     /// When it last changed: its sender's key replaced it, or staff edited it.
     #[serde(default)]
     pub updated_at: i64,
+    /// The `[launch]` of the profile it was sent from. Only sent to staff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<LaunchInfo>,
 }
 
 /// What `POST /reports` answers: the report, and whether it replaced the
@@ -364,12 +572,21 @@ pub struct Recommendation {
     pub source: RecommendationSource,
     pub rating: RatingSummary,
     pub settings: Vec<RecommendedSetting>,
-    /// The settings as a Rust-DOS config fragment.
+    /// The settings as a Rust-DOS config fragment, with `launch` as
+    /// `LaunchInfo::to_ini` writes it.
     pub ini: String,
     /// What players and staff wrote about it: the blessed report's, or
     /// those of the reports the consensus came from, newest first.
     #[serde(default)]
     pub notes: Vec<ReportNote>,
+    /// How Rust-DOS starts the game: the requested version's launch, or
+    /// without a version, the one every visible version that has a launch
+    /// agrees on. None when there is none, or the versions differ.
+    #[serde(default)]
+    pub launch: Option<LaunchInfo>,
+    /// The version `launch` came from; None for the one the versions agree on.
+    #[serde(default)]
+    pub launch_version_id: Option<i64>,
 }
 
 /// One report's notes, as `Recommendation` carries them.
@@ -402,6 +619,8 @@ pub struct NewVersion {
     /// taken when this is missing.
     #[serde(default)]
     pub key: Option<String>,
+    #[serde(default)]
+    pub launch: Option<LaunchInfo>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -449,6 +668,11 @@ pub struct NewReport {
     pub year: Option<i32>,
     #[serde(default)]
     pub publisher: Option<String>,
+    /// The `[launch]` of the profile it is sent from (`kind` structured).
+    /// It fills in the version's launch when that has none, and is kept
+    /// with the report for staff to compare.
+    #[serde(default)]
+    pub launch: Option<LaunchInfo>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -469,7 +693,8 @@ pub struct VersionPatch {
     pub label: Option<String>,
     /// Staff only.
     pub hidden: Option<bool>,
-    /// Some(None) clears it.
+    /// Some(None), `null` in JSON, clears it.
+    #[serde(default, deserialize_with = "set_or_clear", skip_serializing_if = "Option::is_none")]
     pub platform: Option<Option<Platform>>,
     /// Replaces the version's files.
     pub files: Option<Vec<FileInfo>>,
@@ -478,6 +703,10 @@ pub struct VersionPatch {
     /// Without a staff login: the key the version was added with.
     #[serde(default)]
     pub key: Option<String>,
+    /// Replaces the version's launch, every field of it; Some(None), `null`
+    /// in JSON, clears it.
+    #[serde(default, deserialize_with = "set_or_clear", skip_serializing_if = "Option::is_none")]
+    pub launch: Option<Option<LaunchInfo>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -532,6 +761,9 @@ pub struct ModReport {
     pub report: ReportInfo,
     pub game_slug: String,
     pub game_name: String,
+    /// The launch of the report's version, to compare with the report's.
+    #[serde(default)]
+    pub version_launch: Option<LaunchInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -919,6 +1151,74 @@ KEEN4E
         assert_eq!((value, problems.len()), (None, 1));
         let (value, problems) = renderer("renderer=vulkan\nvoodoo_renderer=opengl\n");
         assert_eq!((value.as_deref(), problems.len()), (Some("opengl"), 1));
+    }
+
+    #[test]
+    fn launch_paths_are_dos_paths_as_rust_dos_takes_them() {
+        assert_eq!(
+            dos_path(r"c:\Progra~1\Micros~1\Monste~1\Monster.exe").as_deref(),
+            Ok(r"C:\PROGRA~1\MICROS~1\MONSTE~1\MONSTER.EXE")
+        );
+        assert_eq!(dos_path(" d:/setup/install.exe ").as_deref(), Ok(r"D:\SETUP\INSTALL.EXE"));
+        assert_eq!(dos_path(r#""C:\100%\GAME.EXE""#).as_deref(), Ok(r"C:\100%\GAME.EXE"));
+        for (value, part) in [
+            ("GAME.EXE", "full DOS path"),
+            (r"C:GAME.EXE", "full DOS path"),
+            (r"1:\GAME.EXE", "full DOS path"),
+            (r"C:\Program Files\Game\GAME.EXE", "space"),
+            ("C:\\GAME\\\tGAME.EXE", "space"),
+            (r"C:\GAME\", "folder"),
+            (r"C:\GAME>NUL\GAME.EXE", "can't hold"),
+            (r"C:\GAME\A;B.EXE", "can't hold"),
+            (r"C:\GAME\A:B.EXE", "can't hold"),
+            (r"C:\SPIEL\ÜBER.EXE", "ASCII"),
+        ] {
+            let e = dos_path(value).unwrap_err();
+            assert!(e.contains(part), "{value}: {e}");
+        }
+        let long = format!(r"C:\{}.EXE", "A".repeat(MAX_LAUNCH_PATH));
+        assert!(dos_path(&long).unwrap_err().contains("longer"));
+    }
+
+    #[test]
+    fn a_launch_is_checked_and_written_as_a_section() {
+        let launch = |game: &str, installer: &str, kind: Option<LaunchKind>, notes: &str| {
+            let opt = |s: &str| (!s.is_empty()).then(|| s.to_string());
+            LaunchInfo { game: opt(game), installer: opt(installer), kind, notes: opt(notes) }
+        };
+        use LaunchKind::*;
+        let l = launch(r"c:/games/doom/doom.exe", r"d:\install.exe", Some(Structured), "")
+            .checked()
+            .unwrap()
+            .unwrap();
+        assert_eq!(l.game.as_deref(), Some(r"C:\GAMES\DOOM\DOOM.EXE"));
+        assert_eq!(l.to_ini(), "[launch]\ngame=C:\\GAMES\\DOOM\\DOOM.EXE\ninstaller=D:\\INSTALL.EXE\n");
+        assert_eq!(launch(" ", "", None, " ").checked(), Ok(None));
+        assert!(launch("", r"D:\SETUP.EXE", Some(Structured), "").checked().is_err());
+        assert!(launch("", "", Some(Custom), "").checked().is_err());
+        let e = launch(r"C:\GAME\GAME", r"D:\SETUP.EXE", None, "").checked().unwrap_err();
+        assert!(e.contains("extension"), "{e}");
+        assert!(launch(r"C:\GAME\GAME", "", Some(Structured), "").checked().unwrap().is_some());
+
+        let custom = launch("", "", Some(Custom), "Start it from the CD's menu:\r\n\r\nD:\\AUTOPLAY.EXE");
+        let custom = custom.checked().unwrap().unwrap();
+        assert_eq!(
+            custom.to_ini(),
+            "# [launch]: this game needs its own [autoexec]:\n# Start it from the CD's menu:\n#\n# D:\\AUTOPLAY.EXE\n"
+        );
+        // Nobody said whether the paths are enough: no section.
+        assert_eq!(launch(r"C:\A.EXE", "", None, "").to_ini(), "");
+    }
+
+    #[test]
+    fn a_version_patch_tells_null_from_missing() {
+        let p: VersionPatch = serde_json::from_str(r#"{"launch": null, "platform": null}"#).unwrap();
+        assert_eq!((p.launch, p.platform), (Some(None), Some(None)));
+        let p: VersionPatch = serde_json::from_str(r#"{"label": "CD"}"#).unwrap();
+        assert_eq!((p.launch, p.platform), (None, None));
+        let p: VersionPatch = serde_json::from_str(r#"{"launch": {"game": "C:\\A.EXE"}, "platform": "dos"}"#).unwrap();
+        assert_eq!(p.platform, Some(Some(Platform::Dos)));
+        assert_eq!(p.launch.unwrap().unwrap().game.as_deref(), Some(r"C:\A.EXE"));
     }
 
     #[test]

@@ -18,6 +18,13 @@ pub struct Model {
     pub owner_key: Option<String>,
     /// The player's own words about how it went.
     pub notes: Option<String>,
+    /// `[launch]`'s `game=`: a DOS path, upper case.
+    pub launch_game: Option<String>,
+    /// `[launch]`'s `installer=`: a DOS path, upper case.
+    pub launch_installer: Option<String>,
+    /// `structured` or `custom` (`model::LaunchKind`).
+    pub launch_kind: Option<String>,
+    pub launch_notes: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -26,3 +33,16 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
+
+impl Model {
+    /// The launch it keeps; None when no field is set.
+    pub fn launch(&self) -> Option<crate::model::LaunchInfo> {
+        let l = crate::model::LaunchInfo {
+            game: self.launch_game.clone(),
+            installer: self.launch_installer.clone(),
+            kind: self.launch_kind.as_deref().and_then(crate::model::LaunchKind::parse),
+            notes: self.launch_notes.clone(),
+        };
+        (l != crate::model::LaunchInfo::default()).then_some(l)
+    }
+}

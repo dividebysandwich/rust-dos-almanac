@@ -64,7 +64,7 @@ Other commands: `migrate`, `set-password <user>`.
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
-| `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10 |
+| `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10; and `launch`, how Rust-DOS starts the game (below) |
 | `GET /games/{slug}/reports` | all | |
 | `POST /games`, `POST /games/{slug}/versions`, `POST /reports` | all, rate limited | |
 | `PATCH /games/{slug}`, `PATCH /versions/{id}` | staff, or the adder's `key` | Edit; staff may also `{"hidden": true}` |
@@ -94,9 +94,10 @@ Other commands: `migrate`, `set-password <user>`.
 it, the adder corrects what they added, in the API or on the game's page:
 `PATCH /games/{slug}` with `key` and `name`, `year`, `publisher` or
 `aliases`, and `PATCH /versions/{id}` with `key` and `label`, `platform`,
-`files` (each with a hash) or `ra_md5`. Such an edit spends from the write
-budget and shows in the moderation log as `owner-edit`. Once staff edit the
-game or version, the key no longer does; a wrong key gets 403.
+`files` (each with a hash), `ra_md5` or `launch`. Such an edit spends from
+the write budget and shows in the moderation log as `owner-edit`. Once
+staff edit the game or version, the key no longer does; a wrong key gets
+403.
 
 `POST /games` for a name that is taken answers 409 with the existing
 game's slug as `game`, to report on it or add a version to it instead.
@@ -108,6 +109,54 @@ Report settings are `{"emulator": {"cpu": "486", "memsize": "16"}, "sound": {"sb
 They are validated against the values Rust-DOS accepts (`src/settings_schema.rs`)
 and normalised (`586` → `pentium`, `0x220` → `220`, `on` → `true`).
 `[drives]`, `[autoexec]` and file paths are deliberately not accepted.
+
+Versions keep how Rust-DOS starts them, for its `[launch]` section: the
+DOS paths of the game's program and of its installer, a kind, and notes.
+`VersionInfo` (in `GET /games/{slug}`, and the answer of
+`POST /games/{slug}/versions` and `PATCH /versions/{id}`) carries it as
+`launch`, `null` when no field is set:
+
+```json
+"launch": {
+  "game": "C:\\PROGRA~1\\MICROS~1\\MONSTE~1\\MONSTER.EXE",
+  "installer": "D:\\SETUP.EXE",
+  "kind": "structured",
+  "notes": null
+}
+```
+
+- `kind` is `structured` when `[launch]` with the two paths starts the
+  game (`game` is then required), `custom` when the game needs more, such
+  as its CD's menu program or a `SET` (`notes` then says what, for a
+  person to write the `[autoexec]` from), or `null` when nobody said.
+- A path is read as Rust-DOS reads it: a drive letter, `:\`, then the
+  path; `/` read as `\`; stored in upper case. Whitespace, a `\` at the
+  end and the characters `*?"<>|,;=+[]:` after the drive are refused, as
+  Rust-DOS refuses them, and so are paths longer than 260 characters or
+  with characters outside printable ASCII. Long names are written as
+  their 8.3 short names (`PROGRA~1`). With an installer, `game` needs its
+  extension, which Rust-DOS's install test needs. Notes are at most 2000
+  characters. A value that fails is refused with the reason (422).
+- `POST /games` (`version`), `POST /games/{slug}/versions` and
+  `PATCH /versions/{id}` take `launch`, under the rules for the version's
+  other fields. In a patch, it replaces the whole launch, and `null`
+  clears it.
+- `POST /reports` takes `launch` too: the `[launch]` of the profile the
+  report comes from. It fills in the launch of the report's version when
+  that has none; once the version has one, only staff and its adder
+  change it. The report keeps its own copy, which only staff see, and the
+  moderation queue shows it beside the version's when the two differ.
+- `GET /games/{slug}/config` answers with `launch` and
+  `launch_version_id`: with `?version=`, that version's launch and its
+  id; without, the launch every visible version that has one agrees on,
+  with `null` as the id, or `null` for both when the versions differ.
+  `format=ini`, and the JSON's `ini`, end with a `[launch]` section with
+  `game=` and `installer=` for a structured launch, or with the notes as
+  `#` lines for a custom one.
+
+The almanac keeps no commands, only these paths and notes: Rust-DOS
+writes the commands itself, so an entry can't run anything but the
+game's own installer and program.
 
 Versions take `"platform": "dos" | "win16" | "win32"` in `POST /games`
 (`version`), `POST /games/{slug}/versions` and `PATCH /versions/{id}`

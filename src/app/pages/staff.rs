@@ -1,6 +1,6 @@
 use super::game::Field;
 use super::home::{GameList, urlencode};
-use crate::app::components::{ActionError, Dialog, ErrorLine, Light, SettingChips, Window, date, error_text};
+use crate::app::components::{ActionError, Dialog, ErrorLine, LaunchView, Light, SettingChips, Window, date, error_text};
 use crate::app::fns::*;
 use crate::app::use_session;
 use crate::model::{ModReport, Role};
@@ -158,6 +158,24 @@ pub fn ModerationPage() -> impl IntoView {
 #[component]
 fn ModRow(item: ModReport, hide: ServerAction<SetReportHidden>) -> impl IntoView {
     let r = item.report;
+    // The report's launch, beside its version's when the two differ.
+    let launch = r.launch.clone().filter(|l| Some(l) != item.version_launch.as_ref()).map(|l| {
+        view! {
+            <div class="launch-compare">
+                <div>
+                    <p class="muted">"Report's launch"</p>
+                    <LaunchView launch=l />
+                </div>
+                <div>
+                    <p class="muted">"Version's launch"</p>
+                    {match item.version_launch.clone() {
+                        Some(v) => view! { <LaunchView launch=v /> }.into_any(),
+                        None => view! { <p class="muted">"None"</p> }.into_any(),
+                    }}
+                </div>
+            </div>
+        }
+    });
     let game_href = format!("/games/{}#report-{}", item.game_slug, r.id);
     let source = r.source.clone().unwrap_or_default();
     let source_href = format!("/mod?source={source}");
@@ -182,6 +200,7 @@ fn ModRow(item: ModReport, hide: ServerAction<SetReportHidden>) -> impl IntoView
             </p>
             {r.description.clone().map(|d| view! { <p class="description">{d}</p> })}
             <SettingChips settings=r.settings.clone() />
+            {launch}
             <div class="staff-bar">
                 <ActionForm action=hide attr:class="inline">
                     <input type="hidden" name="id" value=r.id.to_string() />

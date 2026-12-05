@@ -410,3 +410,86 @@ pub fn KeyField(id: &'static str, #[prop(optional)] required: bool, hint: &'stat
         </div>
     }
 }
+
+/// A version's or a report's launch: the kind, the two paths and the notes.
+#[component]
+pub fn LaunchView(launch: crate::model::LaunchInfo) -> impl IntoView {
+    let kind = launch.kind.map_or("Launch: kind not given", |k| match k {
+        crate::model::LaunchKind::Structured => "Launch: Rust-DOS's [launch] starts it",
+        crate::model::LaunchKind::Custom => "Launch: needs its own [autoexec]",
+    });
+    let path = |label: &'static str, p: Option<String>| {
+        p.map(|p| {
+            view! {
+                <p class="launch-path">
+                    {label}
+                    <span class="hash">{p}</span>
+                </p>
+            }
+        })
+    };
+    view! {
+        <div class="launch">
+            <p class="platform-line">{kind}</p>
+            {path("Program: ", launch.game)}
+            {path("Installer: ", launch.installer)}
+            {launch.notes.map(|n| view! { <p class="launch-notes">{n}</p> })}
+        </div>
+    }
+}
+
+/// The version form's launch fields: the two DOS paths, the kind and the
+/// notes.
+#[component]
+pub fn LaunchFields(#[prop(default = None)] value: Option<crate::model::LaunchInfo>) -> impl IntoView {
+    let l = value.unwrap_or_default();
+    let text = |v: Option<String>| v.unwrap_or_default();
+    view! {
+        <div class="field wide">
+            <label for="f-launch-game">"Game's program"</label>
+            <input
+                id="f-launch-game"
+                class="input"
+                name="launch_game"
+                value=text(l.game)
+                placeholder=r"C:\PROGRA~1\GAME\GAME.EXE"
+                autocomplete="off"
+                spellcheck="false"
+            />
+            <p class="hint">
+                "For Rust-DOS's [launch]: full DOS paths with the drive, no spaces (short names such as PROGRA~1). The program needs its extension when there is an installer."
+            </p>
+        </div>
+        <div class="field">
+            <label for="f-launch-installer">"Installer"</label>
+            <input
+                id="f-launch-installer"
+                class="input"
+                name="launch_installer"
+                value=text(l.installer)
+                placeholder=r"D:\SETUP.EXE"
+                autocomplete="off"
+                spellcheck="false"
+            />
+        </div>
+        <div class="field">
+            <label for="f-launch-kind">"Launch"</label>
+            <span class="select">
+                <select id="f-launch-kind" name="launch_kind" class="input">
+                    <option value="" selected=l.kind.is_none()>
+                        "Unknown"
+                    </option>
+                    {crate::model::LaunchKind::ALL
+                        .map(|k| view! { <option value=k.as_str() selected=l.kind == Some(k)>{k.label()}</option> })
+                        .collect_view()}
+                </select>
+            </span>
+        </div>
+        <div class="field wide">
+            <label for="f-launch-notes">"Launch notes"</label>
+            <textarea id="f-launch-notes" name="launch_notes" class="input" rows="3">
+                {text(l.notes)}
+            </textarea>
+        </div>
+    }
+}

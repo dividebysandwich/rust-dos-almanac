@@ -838,9 +838,12 @@ pub struct PastedConfig {
 
 /// Read a Rust-DOS configuration text as `PastedConfig`. Section and key
 /// names are case-insensitive, `#` and `;` start comments, and sections
-/// the almanac doesn't take (`[drives]`, `[autoexec]`, ...) are skipped.
-/// `renderer` and the old lines it replaced are read as Rust-DOS reads them
-/// (`settings_schema::renderer_of`).
+/// the almanac doesn't take (`[drives]`, `[autoexec]`, ...) are skipped,
+/// but for the `-pregap` option of a `[drives]` line, which gives
+/// `cd_pregap` (`drive_pregap`): a drive's last line counts, as in
+/// Rust-DOS, and `unreadable` wins if any drive says so, unless an
+/// `[emulator]` line sets it. `renderer` and the old lines it replaced
+/// are read as Rust-DOS reads them (`settings_schema::renderer_of`).
 pub fn parse_config(text: &str) -> PastedConfig {
     use crate::settings_schema::{old_renderer_value, renderer_of, renderer_old_name};
     let mut out = PastedConfig::default();
@@ -850,6 +853,9 @@ pub fn parse_config(text: &str) -> PastedConfig {
     let mut renderer: Option<String> = None;
     let mut old_renderer: [Option<&str>; 2] = [None, None];
     let mut renderer_lines: [usize; 2] = [0, 0];
+    // Each drive's `-pregap`, from its last line Rust-DOS takes: a later
+    // line for the same drive replaces an earlier one there.
+    let mut drives_pregap: Vec<(String, String)> = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -875,6 +881,24 @@ pub fn parse_config(text: &str) -> PastedConfig {
                     Err(_) => out.problems.push(format!("line {}: the year '{value}' isn't a number", n + 1)),
                 },
                 _ => {}
+            }
+            continue;
+        }
+        if section == "drives" {
+            // Rust-DOS reserves Z: and takes no line for it.
+            let drive = key.trim_end_matches(':').trim().to_string();
+            if drive == "z" {
+                continue;
+            }
+            match drive_pregap(value) {
+                Ok(pregap) => {
+                    drives_pregap.retain(|(d, _)| *d != drive);
+                    if let Some(v) = pregap {
+                        drives_pregap.push((drive, v));
+                    }
+                }
+                Err(Some(e)) => out.problems.push(format!("line {}: {e}", n + 1)),
+                Err(None) => {}
             }
             continue;
         }
@@ -933,8 +957,60 @@ pub fn parse_config(text: &str) -> PastedConfig {
             out.problems.push(format!("lines {a} and {b} {e}"));
         }
     }
+    let pregap = if drives_pregap.iter().any(|(_, v)| v == "unreadable") {
+        Some("unreadable")
+    } else {
+        drives_pregap.first().map(|_| "zeros")
+    };
+    if let Some(v) = pregap
+        && !out.settings.iter().any(|(s, k, _)| s == "emulator" && k == "cd_pregap")
+    {
+        out.settings.push(("emulator".into(), "cd_pregap".into(), v.into()));
+    }
     out.settings.sort_by_key(|(s, k, _)| crate::settings_schema::order(s, k));
     out
+}
+
+/// The `-pregap` option of a `[drives]` line's value (`D = "disc.cue" cdrom
+/// -pregap unreadable`), as `cd_pregap` takes it, or None for a line
+/// without it. Only the option is read: the paths stay with the player. A
+/// quoted path is one word, so a path with ` -pregap ` in it isn't taken
+/// for the option. Given twice, the last one counts, as in Rust-DOS's
+/// `MOUNT`. An error is a line Rust-DOS doesn't mount, with the problem
+/// to show when it is the option's.
+fn drive_pregap(value: &str) -> Result<Option<String>, Option<String>> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    for c in value.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            c => word.push(c),
+        }
+    }
+    // Rust-DOS doesn't mount a line with an unterminated quote.
+    if quoted {
+        return Err(None);
+    }
+    words.push(word);
+    let Some(def) = crate::settings_schema::find("emulator", "cd_pregap") else { return Err(None) };
+    let mut pregap = None;
+    let mut words = words.iter();
+    while let Some(w) = words.next() {
+        if !w.eq_ignore_ascii_case("-pregap") {
+            continue;
+        }
+        pregap = Some(match words.next().filter(|w| !w.is_empty()) {
+            Some(v) => def.normalize(v).map_err(|_| Some(format!("-pregap takes zeros or unreadable, not '{v}'")))?,
+            None => return Err(Some("-pregap needs zeros or unreadable".into())),
+        });
+    }
+    Ok(pregap)
 }
 
 /// `games/<slug>`: lowercase ASCII words joined by dashes.
@@ -1098,6 +1174,30 @@ KEEN4E
         assert_eq!(p.ignored, ["emulator.scale"]);
         assert_eq!(p.problems.len(), 1, "{:?}", p.problems);
         assert!(p.problems[0].contains("sb99"));
+    }
+
+    #[test]
+    fn a_pasted_drive_s_pregap_option_is_taken_as_cd_pregap() {
+        let settings = |text: &str| parse_config(text).settings.into_iter().map(|(s, k, v)| format!("{s}.{k}={v}")).collect::<Vec<_>>();
+        assert_eq!(settings("[drives]\nD=\"~/games/disc 1.cue\" cdrom -pregap unreadable\n"), ["emulator.cd_pregap=unreadable"]);
+        assert_eq!(settings("[drives]\nd = disc.cue -PREGAP Zeros\n"), ["emulator.cd_pregap=zeros"]);
+        // Any drive that can't read its pregap wins over one that can.
+        assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable\ne=b.cue -pregap zeros\n"), ["emulator.cd_pregap=unreadable"]);
+        // An [emulator] line wins over the drives.
+        assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable\n[emulator]\ncd_pregap=zeros\n"), ["emulator.cd_pregap=zeros"]);
+        // No option, or one inside a quoted path, gives nothing.
+        assert!(settings("[drives]\nc=/home/someone/keen\nd=\"/x -pregap unreadable/a.cue\" cdrom\n").is_empty());
+        // As in Rust-DOS, a drive's last line and a line's last option
+        // count, and it mounts no Z: and no line with an open quote.
+        assert!(settings("[drives]\nd=a.cue -pregap unreadable\nD:=b.cue\n").is_empty());
+        assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable -pregap zeros\n"), ["emulator.cd_pregap=zeros"]);
+        assert!(settings("[drives]\nz=a.cue -pregap unreadable\nd=\"a.cue -pregap unreadable\n").is_empty());
+        assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable\nd=\"b.cue\n"), ["emulator.cd_pregap=unreadable"]);
+        let p = parse_config("[drives]\nd=a.cue -pregap maybe\ne=b.cue -pregap\n");
+        assert!(p.settings.is_empty());
+        assert_eq!(p.problems.len(), 2, "{:?}", p.problems);
+        assert!(p.problems[0].starts_with("line 2:") && p.problems[0].contains("maybe"), "{:?}", p.problems);
+        assert!(p.problems.iter().all(|e| !e.contains("a.cue")), "{:?}", p.problems);
     }
 
     #[test]

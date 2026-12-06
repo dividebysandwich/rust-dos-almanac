@@ -290,7 +290,7 @@ async fn windows_flow() {
     let (_, v) = c.call(Method::PATCH, &format!("/api/v1/versions/{keen_v}"), Some(json!({"platform": null})), Some(&token), "198.51.100.9", None).await;
     assert_eq!(v["platform"], Value::Null, "null clears it");
     let (_, schema) = c.get("/api/v1/schema").await;
-    assert_eq!(schema["version"], 6);
+    assert_eq!(schema["version"], 7);
     assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_depth" && s["group"] == "windows"));
 }
 
@@ -332,6 +332,58 @@ async fn fps_cap_is_reported_and_recommended_under_its_new_name() {
     assert_eq!(def["options"][0], "auto");
     assert_eq!(def["options"][1], "off");
     assert!(def["options"].as_array().unwrap().contains(&json!("60")));
+}
+
+#[tokio::test]
+async fn cd_pregap_is_reported_shown_to_moderators_and_handed_back() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let (s, game) = c.post("/api/v1/games", json!({"name": "Pregap Test", "version": {"label": "1.0", "platform": "win32", "files": [{"name": "PREGAP.EXE", "crc32": "6f6f6f6f"}]}}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let slug = game["slug"].as_str().unwrap().to_string();
+    let version = game["versions"][0]["id"].as_i64().unwrap();
+    let report = |emulator: Value| json!({"game": slug, "version_id": version, "rating": "green", "settings": {"emulator": emulator}});
+
+    for bad in [json!({"cd_pregap": "maybe"}), json!({"cd_pregap": "true"})] {
+        let (s, r) = c.post("/api/v1/reports", report(bad.clone()), "203.0.113.10").await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {r}");
+    }
+    let (s, r) = c.post("/api/v1/reports", report(json!({"win32": "true", "cd_pregap": "Unreadable"})), "203.0.113.11").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let id = r["id"].as_i64().unwrap();
+
+    // Stored as sent, normalised, and shown with the report and in the
+    // moderation queue.
+    let (_, stored) = c.get(&format!("/api/v1/reports/{id}")).await;
+    assert!(stored["settings"].as_array().unwrap().iter().any(|s| s["section"] == "emulator" && s["key"] == "cd_pregap" && s["value"] == "unreadable"), "{stored}");
+    let (_, reports) = c.get(&format!("/api/v1/games/{slug}/reports")).await;
+    assert!(reports.to_string().contains("\"cd_pregap\""), "{reports}");
+    let (s, queue) = c.call(Method::GET, "/api/v1/moderation/reports", None, Some(&token), "198.51.100.9", None).await;
+    assert_eq!(s, StatusCode::OK, "{queue}");
+    let queued = queue.as_array().unwrap().iter().find(|q| q.to_string().contains(&format!("\"id\":{id}"))).unwrap_or_else(|| panic!("{queue}"));
+    assert!(queued.to_string().contains("\"cd_pregap\""), "{queued}");
+
+    // The download gives it back as the report had it, from the consensus
+    // and from a blessing. Rust-DOS takes it on a drive line, which has a
+    // host path, so the INI says where it goes.
+    let ini = "[emulator]\nwin32=true\n# cd_pregap=unreadable: add -pregap unreadable to the CD drive's line in [drives]\n";
+    let uri = format!("/api/v1/games/{slug}/config?version={version}");
+    let (_, config) = c.get(&uri).await;
+    let pregap = setting(&config, "cd_pregap");
+    assert_eq!((pregap["section"].as_str(), pregap["value"].as_str()), (Some("emulator"), Some("unreadable")));
+    assert_eq!(config["ini"], ini);
+    let (s, _) = c.call(Method::POST, &format!("/api/v1/reports/{id}/bless"), None, Some(&token), "198.51.100.9", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, config) = c.get(&uri).await;
+    assert_eq!(config["source"]["kind"], "blessed");
+    assert_eq!(config["ini"], ini);
+
+    let (_, schema) = c.get("/api/v1/schema").await;
+    let def = schema["settings"].as_array().unwrap().iter().find(|s| s["key"] == "cd_pregap").unwrap().clone();
+    assert_eq!((def["section"].as_str(), def["group"].as_str()), (Some("emulator"), Some("machine")));
+    assert_eq!(def["options"], json!(["zeros", "unreadable"]));
 }
 
 #[tokio::test]

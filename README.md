@@ -60,7 +60,7 @@ Other commands: `migrate`, `set-password <user>`.
 
 | Method & path | Who | |
 |---|---|---|
-| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`) |
+| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`) |
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
@@ -192,6 +192,18 @@ in Rust-DOS: a `renderer` line overrides the old lines before it, and an old
 line after it overrides it for its own card. Recommendations only ever carry
 `renderer`. Rust-DOS's `KEYS` doesn't have it yet; releases without it in
 `KEYS` neither send it nor apply it.
+
+`emulator.cd_pregap` says how a CD's first pregap, the two seconds before
+sector 0, reads where the disc image doesn't keep it: `zeros`, as on a
+pressed disc, or `unreadable`, for a disc whose pregap a drive can't read.
+In Rust-DOS it is a drive's option, which rust-dos#3330 adds: `-pregap
+zeros`, the default, or `-pregap unreadable` on a `[drives]` line or
+`MOUNT`. The almanac takes only the option, never the drive line. A
+pasted profile gives `cd_pregap` from its drive lines' `-pregap`, from
+each drive's last line as in Rust-DOS, `unreadable` if any drive has it,
+unless an `[emulator]` line sets it. The `ini` download gives it as a
+comment that says which drive line takes it, since Rust-DOS's parser has
+no `cd_pregap` line. Rust-DOS's `KEYS` doesn't have it yet.
 
 Rust-DOS sends every one of its almanac keys (`KEYS` in
 `rust-dos/src/almanac.rs`) with each report, and the almanac rejects a

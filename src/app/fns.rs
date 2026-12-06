@@ -46,6 +46,15 @@ fn parse_platform(s: &str) -> Result<Option<Platform>, ServerFnError> {
     }
 }
 
+/// A launch as the version form posts it: the kind empty for unknown.
+fn parse_launch(game: &str, installer: &str, kind: &str, notes: &str) -> Result<LaunchInfo, ServerFnError> {
+    let kind = match opt(kind) {
+        Some(k) => Some(LaunchKind::parse(&k).ok_or_else(|| ServerFnError::new("unknown launch kind"))?),
+        None => None,
+    };
+    Ok(LaunchInfo { game: opt(game), installer: opt(installer), kind, notes: opt(notes) })
+}
+
 fn parse_year(s: &str) -> Result<Option<i32>, ServerFnError> {
     match opt(s) {
         Some(y) => y.parse().map(Some).map_err(|_| ServerFnError::new("the year is a number like 1993")),
@@ -162,6 +171,7 @@ pub async fn create_game(
             files: parse_file_lines(&files).map_err(ServerFnError::new)?,
             ra_md5: opt(&ra_md5),
             key: None,
+            launch: None,
         })
     } else {
         None
@@ -193,6 +203,7 @@ pub async fn add_version(
         files: parse_file_lines(&files).map_err(ServerFnError::new)?,
         ra_md5: opt(&ra_md5),
         key: opt(&key),
+        launch: None,
     };
     let v = games::add_version(&state, &actor, &slug, input).await?;
     leptos_axum::redirect(&format!("/games/{slug}?v={}", v.id));
@@ -225,6 +236,7 @@ pub async fn submit_report(
         key: opt(&key),
         year: parse_year(&year)?,
         publisher: opt(&publisher),
+        launch: None,
     };
     let r = reports::create(&state, &actor, input).await?.report;
     let v = r.version_id.map(|v| format!("?v={v}")).unwrap_or_default();
@@ -317,8 +329,13 @@ pub async fn edit_version(
     files: String,
     ra_md5: String,
     #[server(default)] key: String,
+    #[server(default)] launch_game: String,
+    #[server(default)] launch_installer: String,
+    #[server(default)] launch_kind: String,
+    #[server(default)] launch_notes: String,
 ) -> Result<(), ServerFnError> {
     let (state, actor) = ctx().await?;
+    let launch = parse_launch(&launch_game, &launch_installer, &launch_kind, &launch_notes)?;
     let patch = VersionPatch {
         label: Some(label),
         hidden: None,
@@ -326,6 +343,7 @@ pub async fn edit_version(
         files: Some(parse_file_lines(&files).map_err(ServerFnError::new)?),
         ra_md5: Some(parse_list(&ra_md5)),
         key: opt(&key),
+        launch: Some(Some(launch)),
     };
     games::update_version(&state, &actor, id, patch).await?;
     Ok(())

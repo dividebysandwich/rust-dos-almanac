@@ -287,6 +287,8 @@ async fn windows_flow() {
     assert_eq!(v["platform"], "win16");
     let (_, v) = c.call(Method::PATCH, &format!("/api/v1/versions/{keen_v}"), Some(json!({"label": "1.4"})), Some(&token), "198.51.100.9", None).await;
     assert_eq!(v["platform"], "win16", "a patch without platform leaves it");
+    let (_, v) = c.call(Method::PATCH, &format!("/api/v1/versions/{keen_v}"), Some(json!({"platform": null})), Some(&token), "198.51.100.9", None).await;
+    assert_eq!(v["platform"], Value::Null, "null clears it");
     let (_, schema) = c.get("/api/v1/schema").await;
     assert_eq!(schema["version"], 6);
     assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_depth" && s["group"] == "windows"));
@@ -542,4 +544,178 @@ async fn an_existing_game_is_named_and_notes_come_with_the_settings() {
     let notes: Vec<&str> = config["notes"].as_array().unwrap().iter().map(|n| n["notes"].as_str().unwrap()).collect();
     assert_eq!(notes.len(), 2, "{config}");
     assert!(notes.contains(&"Voodoo 3: crashes in the menu"), "a red report's notes count too");
+}
+
+#[tokio::test]
+async fn a_version_keeps_how_rust_dos_starts_it() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c
+        .post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9")
+        .await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let key = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let patch = |id: i64, body: Value, token: Option<String>| {
+        let c = &c;
+        async move {
+            c.call(Method::PATCH, &format!("/api/v1/versions/{id}"), Some(body), token.as_deref(), "203.0.113.20", None)
+                .await
+        }
+    };
+
+    // A version added with its launch: paths read as Rust-DOS reads them.
+    let (s, game) = c
+        .post(
+            "/api/v1/games",
+            json!({
+                "name": "Monster Truck Madness", "key": key,
+                "version": {
+                    "label": "CD", "platform": "win32",
+                    "files": [{"name": "MONSTER.EXE", "crc32": "11223344"}],
+                    "launch": {
+                        "game": "c:/progra~1/micros~1/monste~1/monster.exe",
+                        "installer": "D:\\SETUP.EXE",
+                        "kind": "structured"
+                    }
+                }
+            }),
+            "203.0.113.1",
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let slug = game["slug"].as_str().unwrap().to_string();
+    let v1 = game["versions"][0]["id"].as_i64().unwrap();
+    assert_eq!(
+        game["versions"][0]["launch"],
+        json!({
+            "game": "C:\\PROGRA~1\\MICROS~1\\MONSTE~1\\MONSTER.EXE",
+            "installer": "D:\\SETUP.EXE",
+            "kind": "structured",
+            "notes": null
+        })
+    );
+
+    // Bad launches are refused, with the reason.
+    for (launch, part) in [
+        (json!({"game": "MONSTER.EXE", "kind": "structured"}), "full DOS path"),
+        (json!({"game": "C:\\Program Files\\Monster\\MONSTER.EXE"}), "space"),
+        (json!({"game": "C:\\GAMES\\"}), "folder"),
+        (json!({"game": "C:\\GAME>NUL.EXE"}), "can't hold"),
+        (json!({"game": "C:\\GAME\\GAME", "installer": "D:\\SETUP.EXE"}), "extension"),
+        (json!({"installer": "D:\\SETUP.EXE", "kind": "structured"}), "program"),
+        (json!({"kind": "custom"}), "notes"),
+    ] {
+        let (s, e) = c
+            .post(&format!("/api/v1/games/{slug}/versions"), json!({"label": "Bad", "launch": launch.clone()}), "203.0.113.2")
+            .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{launch}: {e}");
+        assert!(e.to_string().contains(part), "{launch}: {e}");
+    }
+    let (s, e) = patch(v1, json!({"key": key, "launch": {"game": "MONSTER.EXE"}}), None).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+
+    // The adder's key changes it; a patch without launch leaves it; null clears it.
+    let (s, v) = patch(v1, json!({"key": key, "launch": {"game": "C:\\MTM\\MONSTER.EXE", "kind": "structured"}}), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["launch"]["game"], "C:\\MTM\\MONSTER.EXE");
+    assert_eq!(v["launch"]["installer"], Value::Null, "a patch replaces the whole launch");
+    let (_, v) = patch(v1, json!({"key": key, "label": "CD-ROM"}), None).await;
+    assert_eq!(v["launch"]["game"], "C:\\MTM\\MONSTER.EXE");
+    let (_, v) = patch(v1, json!({"key": key, "launch": null}), None).await;
+    assert_eq!(v["launch"], Value::Null);
+    let (_, v) = patch(v1, json!({"key": key, "launch": {"game": " ", "notes": ""}}), None).await;
+    assert_eq!(v["launch"], Value::Null, "a launch with no field set is none");
+
+    // A report fills in an empty version's launch...
+    let report = |version: i64, game: &str, installer: &str, from: &str| {
+        let body = json!({
+            "game": slug, "version_id": version, "rating": "green",
+            "launch": {"game": game, "installer": installer, "kind": "structured"}
+        });
+        let c = &c;
+        let from = from.to_string();
+        async move { c.post("/api/v1/reports", body, &from).await }
+    };
+    let (s, r) = report(v1, "C:\\PROGRA~1\\MTM\\MONSTER.EXE", "D:\\SETUP.EXE", "203.0.113.30").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert!(r.get("launch").is_none(), "a report's launch is for staff: {r}");
+    let (_, g) = c.get(&format!("/api/v1/games/{slug}")).await;
+    assert_eq!(g["versions"][0]["launch"]["game"], "C:\\PROGRA~1\\MTM\\MONSTER.EXE");
+    assert_eq!(g["versions"][0]["launch"]["kind"], "structured");
+
+    // ...and leaves a version's launch alone once it has one.
+    let (s, r2) = report(v1, "C:\\OTHER\\MONSTER.EXE", "", "203.0.113.31").await;
+    assert_eq!(s, StatusCode::OK, "{r2}");
+    let (_, g) = c.get(&format!("/api/v1/games/{slug}")).await;
+    assert_eq!(g["versions"][0]["launch"]["game"], "C:\\PROGRA~1\\MTM\\MONSTER.EXE");
+    let (s, e) = report(v1, "MONSTER.EXE", "", "203.0.113.32").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "a report's launch is checked too: {e}");
+    // A report's launch is its profile's [launch]: no custom kind, no notes.
+    for (launch, from) in [
+        (json!({"kind": "custom", "notes": "Run D:\\MENU.EXE"}), "203.0.113.33"),
+        (json!({"game": "C:\\A\\A.EXE", "notes": "x"}), "203.0.113.34"),
+    ] {
+        let body = json!({"game": slug, "version_id": v1, "rating": "green", "launch": launch.clone()});
+        let (s, e) = c.post("/api/v1/reports", body, from).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{launch}: {e}");
+    }
+
+    // Staff see each report's launch, and in the queue, its version's beside it.
+    let (_, staff_view) = c
+        .call(Method::GET, &format!("/api/v1/reports/{}", r2["id"]), None, Some(&token), "198.51.100.9", None)
+        .await;
+    assert_eq!(staff_view["launch"]["game"], "C:\\OTHER\\MONSTER.EXE");
+    let (_, queue) = c.call(Method::GET, "/api/v1/moderation/reports", None, Some(&token), "198.51.100.9", None).await;
+    let row = queue.as_array().unwrap().iter().find(|m| m["report"]["id"] == r2["id"]).unwrap();
+    assert_eq!(row["version_launch"]["game"], "C:\\PROGRA~1\\MTM\\MONSTER.EXE");
+
+    // The recommendation carries the version's launch, and the ini its [launch].
+    let (_, config) = c.get(&format!("/api/v1/games/{slug}/config?version={v1}")).await;
+    assert_eq!(config["launch"]["game"], "C:\\PROGRA~1\\MTM\\MONSTER.EXE");
+    assert_eq!(config["launch_version_id"], v1);
+    let (_, ini) = c.get(&format!("/api/v1/games/{slug}/config?version={v1}&format=ini")).await;
+    assert_eq!(
+        ini,
+        Value::String(
+            "[emulator]\nwin32=true\n\n[launch]\ngame=C:\\PROGRA~1\\MTM\\MONSTER.EXE\ninstaller=D:\\SETUP.EXE\n".into()
+        )
+    );
+    assert_eq!(config["ini"], ini, "the JSON's ini is the same fragment");
+
+    // Without ?version=: the launch the versions agree on, from no version.
+    let (_, v2) = c
+        .post(
+            &format!("/api/v1/games/{slug}/versions"),
+            json!({"label": "Demo", "files": [{"name": "MTMDEMO.EXE", "crc32": "55667788"}]}),
+            "203.0.113.3",
+        )
+        .await;
+    let v2 = v2["id"].as_i64().unwrap();
+    let (_, config) = c.get(&format!("/api/v1/games/{slug}/config")).await;
+    assert_eq!(config["launch"]["game"], "C:\\PROGRA~1\\MTM\\MONSTER.EXE", "a version without a launch doesn't disagree");
+    assert_eq!(config["launch_version_id"], Value::Null);
+    let (_, config) = c.get(&format!("/api/v1/games/{slug}/config?version={v2}")).await;
+    assert_eq!((config["launch"].clone(), config["launch_version_id"].clone()), (Value::Null, Value::Null));
+
+    // Versions that disagree give none; Rust-DOS then asks which version it is.
+    let (s, v) = patch(
+        v2,
+        json!({"launch": {"kind": "custom", "notes": "Start it from the CD's menu:\nD:\\AUTOPLAY.EXE"}}),
+        Some(token.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, config) = c.get(&format!("/api/v1/games/{slug}/config")).await;
+    assert_eq!((config["launch"].clone(), config["launch_version_id"].clone()), (Value::Null, Value::Null));
+    assert!(!config["ini"].as_str().unwrap().contains("launch"), "{config}");
+
+    // A custom launch gives its notes as comments, and no [launch].
+    let (_, ini) = c.get(&format!("/api/v1/games/{slug}/config?version={v2}&format=ini")).await;
+    assert_eq!(
+        ini,
+        Value::String(
+            "[emulator]\nwin32=true\n\n# [launch]: this game needs its own [autoexec]:\n# Start it from the CD's menu:\n# D:\\AUTOPLAY.EXE\n"
+                .into()
+        )
+    );
 }

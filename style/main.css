@@ -593,3 +593,7 @@ select.input option { background: var(--cyan); color: var(--black); }
 .platform-filter .input { width: auto; }
 .platform-line { color: var(--lcyan); }
 .list .num.implied { color: var(--blue); font-style: italic; }
+.launch { margin: 0.5em 0; }
+.launch-path { overflow-wrap: anywhere; }
+.launch-notes { white-space: pre-wrap; }
+.launch-compare { display: flex; flex-wrap: wrap; gap: 0 3ch; }

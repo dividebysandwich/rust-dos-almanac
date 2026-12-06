@@ -1,6 +1,6 @@
 use super::reports::infos;
 use super::{id32, log_action};
-use crate::model::{ModLogEntry, ModReport};
+use crate::model::{LaunchInfo, ModLogEntry, ModReport};
 use crate::server::auth::Actor;
 use crate::server::entities::{game, game_version, moderation_log, report, user};
 use crate::server::error::{Error, Result};
@@ -26,12 +26,26 @@ pub async fn reports(db: &DatabaseConnection, actor: &Actor, hidden_only: bool, 
     let game_ids: Vec<i32> = rows.iter().map(|r| r.game_id).collect();
     let games: HashMap<i32, game::Model> =
         game::Entity::find().filter(game::Column::Id.is_in(game_ids)).all(db).await?.into_iter().map(|g| (g.id, g)).collect();
+    let version_ids: Vec<i32> = rows.iter().filter_map(|r| r.version_id).collect();
+    let launches: HashMap<i64, LaunchInfo> = game_version::Entity::find()
+        .filter(game_version::Column::Id.is_in(version_ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|v| Some((i64::from(v.id), v.launch()?)))
+        .collect();
     Ok(infos(db, actor, rows)
         .await?
         .into_iter()
         .filter_map(|r| {
             let g = games.get(&id32(r.game_id).ok()?)?;
-            Some(ModReport { game_slug: g.slug.clone(), game_name: g.name.clone(), report: r })
+            let version_launch = r.version_id.and_then(|v| launches.get(&v).cloned());
+            Some(ModReport {
+                game_slug: g.slug.clone(),
+                game_name: g.name.clone(),
+                report: r,
+                version_launch,
+            })
         })
         .collect())
 }

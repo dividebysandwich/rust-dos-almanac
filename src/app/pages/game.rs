@@ -1,4 +1,4 @@
-use crate::app::components::{ActionError, ErrorLine, KeyField, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text};
+use crate::app::components::{ActionError, ErrorLine, KeyField, LaunchFields, LaunchView, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text};
 use crate::app::fns::*;
 use crate::app::use_session;
 use crate::model::{GameDetail, Recommendation, RecommendationSource, ReportInfo, Scope, VersionInfo, file_lines};
@@ -301,6 +301,7 @@ fn VersionFiles(slug: String, version: VersionInfo) -> impl IntoView {
                     .into_any()
             }}
             {(!version.ra_md5.is_empty()).then(|| view! { <p class="ra">"Archive hash: " <span class="hash">{version.ra_md5.join(", ")}</span></p> })}
+            {version.launch.clone().map(|l| view! { <LaunchView launch=l /> })}
             {move || {
                 let staff = session.is_staff();
                 let v = v.clone();
@@ -336,6 +337,7 @@ fn VersionFiles(slug: String, version: VersionInfo) -> impl IntoView {
                                             </textarea>
                                         </div>
                                         <Field label="Archive hashes" name="ra_md5" value=v.ra_md5.join(", ") />
+                                        <LaunchFields value=v.launch.clone() />
                                         <p class="form-buttons">
                                             <button type="submit" class="btn is-default">
                                                 "Save"

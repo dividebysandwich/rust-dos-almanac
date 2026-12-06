@@ -49,6 +49,29 @@ fn settings(map: &SettingsMap) -> Result<Vec<(String, String, String)>> {
     settings_schema::normalize_all(map).map_err(Error::Invalid)
 }
 
+/// A report's launch, checked: the `[launch]` of the profile it comes
+/// from, so a structured launch with the game's program (a missing `kind`
+/// reads as `structured`) and no notes, as `[launch]` has neither a kind
+/// nor notes. Anything else would let any player fill in an empty
+/// version's launch with notes or a custom kind, which the configuration
+/// fragment then serves to everyone, and keep the first real `[launch]`
+/// from filling it. None for none, or one with no field set.
+fn report_launch(launch: Option<&LaunchInfo>) -> Result<Option<LaunchInfo>> {
+    let Some(l) = launch else { return Ok(None) };
+    let set = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if l.kind == Some(LaunchKind::Custom) {
+        return Err(Error::invalid("a report's launch is its profile's [launch]: kind structured"));
+    }
+    if set(&l.notes) {
+        return Err(Error::invalid("a report's launch takes no notes: write them in the report's notes"));
+    }
+    if l.kind.is_none() && !set(&l.game) && !set(&l.installer) {
+        return Ok(None);
+    }
+    let l = LaunchInfo { kind: Some(LaunchKind::Structured), notes: None, ..l.clone() };
+    games::checked_launch(Some(&l))
+}
+
 fn set_launch(m: &mut report::ActiveModel, launch: Option<&LaunchInfo>) {
     let l = launch.cloned().unwrap_or_default();
     m.launch_game = Set(l.game);
@@ -166,7 +189,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
     let owner_key = key_hash(input.key.as_deref())?;
     let year = games::year(input.year)?;
     let publisher = games::opt_text("publisher", input.publisher.as_deref(), 200)?;
-    let launch = games::checked_launch(input.launch.as_ref())?;
+    let launch = report_launch(input.launch.as_ref())?;
     let before = match &owner_key {
         Some(k) => {
             report::Entity::find()

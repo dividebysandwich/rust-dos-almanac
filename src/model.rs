@@ -335,6 +335,10 @@ pub const MAX_LAUNCH_NOTES: usize = 2000;
 pub fn dos_path(value: &str) -> Result<String, String> {
     let shown = value.trim();
     let path = shown.trim_matches('"').replace('/', "\\").to_ascii_uppercase();
+    // First, so that no answer quotes an overlong value back.
+    if path.chars().count() > MAX_LAUNCH_PATH {
+        return Err(format!("the path is longer than {MAX_LAUNCH_PATH} characters"));
+    }
     let bytes = path.as_bytes();
     if bytes.len() < 4
         || !bytes[0].is_ascii_alphabetic()
@@ -348,11 +352,6 @@ pub fn dos_path(value: &str) -> Result<String, String> {
     if path.contains(char::is_whitespace) {
         return Err(format!(
             "'{shown}' has a space: write its folders' short names (PROGRA~1 for Program Files)"
-        ));
-    }
-    if path.chars().count() > MAX_LAUNCH_PATH {
-        return Err(format!(
-            "'{shown}' is longer than {MAX_LAUNCH_PATH} characters"
         ));
     }
     if !path.chars().all(|c| c.is_ascii_graphic()) {
@@ -386,6 +385,9 @@ impl LaunchInfo {
         };
         let game = path("game", &self.game)?;
         let installer = path("installer", &self.installer)?;
+        let refused = |c: char| {
+            (c.is_control() && !matches!(c, '\n' | '\r' | '\t')) || matches!(c, '\u{2028}' | '\u{2029}')
+        };
         let notes = match self.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
             None => None,
             Some(n) if n.chars().count() > MAX_LAUNCH_NOTES => {
@@ -393,10 +395,13 @@ impl LaunchInfo {
                     "the launch notes are longer than {MAX_LAUNCH_NOTES} characters"
                 ));
             }
-            Some(n) if n.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) => {
-                return Err("the launch notes contain control characters".into());
+            // U+2028 and U+2029 end a line in some readers, as a lone
+            // `\r` does: `to_ini` has to see every line break to keep each
+            // line of the notes behind its `#`.
+            Some(n) if n.chars().any(refused) => {
+                return Err("the launch notes contain control characters or line separators".into());
             }
-            Some(n) => Some(n.replace("\r\n", "\n")),
+            Some(n) => Some(n.replace("\r\n", "\n").replace('\r', "\n")),
         };
         let out = LaunchInfo { game, installer, kind: self.kind, notes };
         if out == LaunchInfo::default() {
@@ -431,7 +436,9 @@ impl LaunchInfo {
     pub fn to_ini(&self) -> String {
         let mut out = String::new();
         let notes = |out: &mut String| {
-            for line in self.notes.iter().flat_map(|n| n.lines()) {
+            // Every character that may end a line, so that no reader of the
+            // fragment finds a line of the notes outside its comment.
+            for line in self.notes.iter().flat_map(|n| n.split(['\n', '\r', '\u{2028}', '\u{2029}'])) {
                 let line = line.trim_end();
                 out.push_str(&if line.is_empty() { "#\n".into() } else { format!("# {line}\n") });
             }
@@ -1206,6 +1213,12 @@ KEEN4E
             custom.to_ini(),
             "# [launch]: this game needs its own [autoexec]:\n# Start it from the CD's menu:\n#\n# D:\\AUTOPLAY.EXE\n"
         );
+        // A lone `\r` ends a line for some readers: it can't carry a line of
+        // the notes out of its comment.
+        let custom = launch("", "", Some(Custom), "a\r[autoexec]\rC:\\X.EXE").checked().unwrap().unwrap();
+        assert_eq!(custom.notes.as_deref(), Some("a\n[autoexec]\nC:\\X.EXE"));
+        assert!(custom.to_ini().lines().all(|l| l.starts_with('#')), "{}", custom.to_ini());
+        assert!(launch("", "", Some(Custom), "a\u{2028}b").checked().is_err());
         // Nobody said whether the paths are enough: no section.
         assert_eq!(launch(r"C:\A.EXE", "", None, "").to_ini(), "");
     }

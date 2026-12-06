@@ -142,10 +142,12 @@ DOS paths of the game's program and of its installer, a kind, and notes.
   other fields. In a patch, it replaces the whole launch, and `null`
   clears it.
 - `POST /reports` takes `launch` too: the `[launch]` of the profile the
-  report comes from. It fills in the launch of the report's version when
-  that has none; once the version has one, only staff and its adder
-  change it. The report keeps its own copy, which only staff see, and the
-  moderation queue shows it beside the version's when the two differ.
+  report comes from, so `kind` is `structured` (missing reads as
+  `structured`), `game` is required, and `custom` or notes are refused.
+  It fills in the launch of the report's version when that has none;
+  once the version has one, only staff and its adder change it. The
+  report keeps its own copy, which only staff see, and the moderation
+  queue shows it beside the version's when the two differ.
 - `GET /games/{slug}/config` answers with `launch` and
   `launch_version_id`: with `?version=`, that version's launch and its
   id; without, the launch every visible version that has one agrees on,

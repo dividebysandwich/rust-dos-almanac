@@ -650,6 +650,15 @@ async fn a_version_keeps_how_rust_dos_starts_it() {
     assert_eq!(g["versions"][0]["launch"]["game"], "C:\\PROGRA~1\\MTM\\MONSTER.EXE");
     let (s, e) = report(v1, "MONSTER.EXE", "", "203.0.113.32").await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "a report's launch is checked too: {e}");
+    // A report's launch is its profile's [launch]: no custom kind, no notes.
+    for (launch, from) in [
+        (json!({"kind": "custom", "notes": "Run D:\\MENU.EXE"}), "203.0.113.33"),
+        (json!({"game": "C:\\A\\A.EXE", "notes": "x"}), "203.0.113.34"),
+    ] {
+        let body = json!({"game": slug, "version_id": v1, "rating": "green", "launch": launch.clone()});
+        let (s, e) = c.post("/api/v1/reports", body, from).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{launch}: {e}");
+    }
 
     // Staff see each report's launch, and in the queue, its version's beside it.
     let (_, staff_view) = c

@@ -104,20 +104,31 @@ fn set_launch(m: &mut game_version::ActiveModel, launch: Option<LaunchInfo>) {
 /// A report's launch, already checked, for the version `version_id`: it
 /// fills in the version's when that has none, so the first player to
 /// start the game teaches the almanac its paths. Once the version has a
-/// launch, only staff and the version's adder change it.
+/// launch, only staff and the version's adder change it. One conditional
+/// update, so that of two reports sent at once, the later can't find the
+/// launch still empty and overwrite the earlier's.
 pub(super) async fn fill_launch(
     db: &impl sea_orm::ConnectionTrait,
     version_id: i32,
     launch: &LaunchInfo,
 ) -> Result<()> {
-    let Some(v) = game_version::Entity::find_by_id(version_id).one(db).await? else {
-        return Ok(());
-    };
-    if v.launch().is_none() {
-        let mut m = v.into_active_model();
-        set_launch(&mut m, Some(launch.clone()));
-        m.update(db).await?;
-    }
+    use game_version::Column;
+    use sea_orm::sea_query::Expr;
+    let l = launch.clone();
+    game_version::Entity::update_many()
+        .col_expr(Column::LaunchGame, Expr::value(l.game))
+        .col_expr(Column::LaunchInstaller, Expr::value(l.installer))
+        .col_expr(Column::LaunchKind, Expr::value(l.kind.map(|k| k.as_str().to_string())))
+        .col_expr(Column::LaunchNotes, Expr::value(l.notes))
+        .filter(Column::Id.eq(version_id))
+        // `Model::launch` is None exactly when all four are null, as a
+        // stored launch never holds an empty string (`LaunchInfo::checked`).
+        .filter(Column::LaunchGame.is_null())
+        .filter(Column::LaunchInstaller.is_null())
+        .filter(Column::LaunchKind.is_null())
+        .filter(Column::LaunchNotes.is_null())
+        .exec(db)
+        .await?;
     Ok(())
 }
 

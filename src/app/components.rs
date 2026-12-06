@@ -414,10 +414,7 @@ pub fn KeyField(id: &'static str, #[prop(optional)] required: bool, hint: &'stat
 /// A version's or a report's launch: the kind, the two paths and the notes.
 #[component]
 pub fn LaunchView(launch: crate::model::LaunchInfo) -> impl IntoView {
-    let kind = launch.kind.map_or("Launch: kind not given", |k| match k {
-        crate::model::LaunchKind::Structured => "Launch: Rust-DOS's [launch] starts it",
-        crate::model::LaunchKind::Custom => "Launch: needs its own [autoexec]",
-    });
+    let kind = format!("Launch: {}", launch.kind.map_or("kind not given", |k| k.label()));
     let path = |label: &'static str, p: Option<String>| {
         p.map(|p| {
             view! {

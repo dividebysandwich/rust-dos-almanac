@@ -181,9 +181,9 @@ const WIN32_LOCALES: &[&str] = &[
 /// What draws the 3dfx cards and the ToadForce on the host (`renderer`).
 const RENDERERS: &[&str] = &["auto", "opengl", "software"];
 
-/// How the CD's first pregap reads where the image doesn't keep it
-/// (rust-dos#3330): as a pressed disc's zeros, or as sectors a drive can't
-/// read, as some discs have.
+/// How CD drives read the first pregap where the image doesn't keep it
+/// (`[emulator] cd_pregap` in Rust-DOS): as a pressed disc's zeros, or
+/// as sectors a drive can't read, as some discs have.
 const CD_PREGAP: &[&str] = &["zeros", "unreadable"];
 
 const IRQS_SB: &[i64] = &[2, 3, 5, 7, 9, 10, 11, 12, 15];
@@ -503,14 +503,7 @@ pub fn warnings(settings: &[(String, String, String)]) -> Vec<String> {
     out
 }
 
-/// Settings that Rust-DOS takes as an option on a `[drives]` line, which
-/// has a host path the almanac doesn't know, and not as a line of their
-/// own: (section, key, the option, the drive it goes on).
-const DRIVE_OPTIONS: &[(&str, &str, &str, &str)] = &[("emulator", "cd_pregap", "-pregap", "CD drive")];
-
-/// An INI fragment Rust-DOS's config parser reads as-is. A setting of
-/// `DRIVE_OPTIONS` is a comment that says which drive line takes it, as
-/// Rust-DOS's parser warns about a line it has no setting for.
+/// An INI fragment Rust-DOS's config parser reads as-is.
 pub fn to_ini<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -> String {
     type Section<'s> = (&'s str, Vec<(&'s str, &'s str)>);
     let mut by_section: BTreeMap<usize, Section> = BTreeMap::new();
@@ -526,12 +519,7 @@ pub fn to_ini<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str, &'a str)
         }
         out.push_str(&format!("[{section}]\n"));
         for (k, v) in keys {
-            let line = match DRIVE_OPTIONS.iter().find(|(s, key, ..)| *s == section && *key == k) {
-                Some((_, _, option, drive)) => format!("# {k}={v}: add {option} {v} to the {drive}'s line in [drives]"),
-                None => format!("{k}={v}"),
-            };
-            out.push_str(&line);
-            out.push('\n');
+            out.push_str(&format!("{k}={v}\n"));
         }
     }
     out
@@ -583,9 +571,9 @@ mod tests {
     }
 
     #[test]
-    fn ini_says_which_drive_line_takes_cd_pregap() {
+    fn ini_gives_cd_pregap_as_an_emulator_line() {
         let ini = to_ini([("emulator", "cd_pregap", "unreadable"), ("emulator", "cpu", "486")]);
-        assert_eq!(ini, "[emulator]\ncpu=486\n# cd_pregap=unreadable: add -pregap unreadable to the CD drive's line in [drives]\n");
+        assert_eq!(ini, "[emulator]\ncpu=486\ncd_pregap=unreadable\n");
     }
 
     #[test]
@@ -678,6 +666,7 @@ mod tests {
                     ("win32_depth", "16"), ("win32_desktop", "800x600"), ("win32_locale", "en-US"), ("voodoo", "false"),
                     ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("composite", "auto"),
                     ("monochrome", "off"), ("hard_disk_speed", "fast"), ("floppy_disk_speed", "fast"), ("fps_cap", "auto"),
+                    ("renderer", "auto"), ("cd_pregap", "zeros"),
                 ],
             ),
             (
@@ -695,7 +684,7 @@ mod tests {
             .map(|(section, keys)| (section.to_string(), keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
             .collect();
         let out = normalize_all(&input).unwrap();
-        assert_eq!(out.len(), 42, "Rust-DOS's KEYS has 42");
+        assert_eq!(out.len(), 44, "Rust-DOS's KEYS has 44");
         for (section, keys) in sent {
             for (key, value) in *keys {
                 assert!(out.iter().any(|(s, k, v)| s == section && k == key && v == value), "{section}.{key}={value}");
@@ -709,9 +698,7 @@ mod tests {
     /// call. A setting with a list of values has every one of them here,
     /// aliases too; a range has its ends and a few values between. Change
     /// this together with [`SETTINGS`] whenever Rust-DOS's parser or `KEYS`
-    /// change. `renderer` (rust-dos#2081) is taken ahead of Rust-DOS's
-    /// `KEYS`, which is to send it, and so is `cd_pregap`, the value of a
-    /// CD drive's `-pregap` option (rust-dos#3330).
+    /// change.
     const RUST_DOS_TAKES: &[(&str, &str, &[&str])] = &[
         (
             "emulator",
@@ -797,7 +784,7 @@ mod tests {
     /// taken here, so a report from any setup Rust-DOS runs is accepted.
     #[test]
     fn takes_every_value_rust_dos_takes() {
-        assert_eq!(RUST_DOS_TAKES.len(), 44, "Rust-DOS's KEYS has 42, and renderer and cd_pregap are to come");
+        assert_eq!(RUST_DOS_TAKES.len(), 44, "Rust-DOS's KEYS has 44");
         assert_eq!(RUST_DOS_TAKES.len(), SETTINGS.len());
         for def in SETTINGS {
             assert!(RUST_DOS_TAKES.iter().any(|(s, k, _)| *s == def.section && *k == def.key), "{} isn't in RUST_DOS_TAKES", def.id());

@@ -839,10 +839,10 @@ pub struct PastedConfig {
 /// Read a Rust-DOS configuration text as `PastedConfig`. Section and key
 /// names are case-insensitive, `#` and `;` start comments, and sections
 /// the almanac doesn't take (`[drives]`, `[autoexec]`, ...) are skipped,
-/// but for the `-pregap` option of a `[drives]` line, which gives
-/// `cd_pregap` (`drive_pregap`): a drive's last line counts, as in
-/// Rust-DOS, and `unreadable` wins if any drive says so, unless an
-/// `[emulator]` line sets it. `renderer` and the old lines it replaced
+/// but for the `-pregap` option of a `[drives]` line (`drive_pregap`): a
+/// drive's last line counts, as in Rust-DOS, and any drive's `-pregap
+/// unreadable` gives `cd_pregap=unreadable`, over an `[emulator]` line
+/// too, as Rust-DOS reports it. `renderer` and the old lines it replaced
 /// are read as Rust-DOS reads them (`settings_schema::renderer_of`).
 pub fn parse_config(text: &str) -> PastedConfig {
     use crate::settings_schema::{old_renderer_value, renderer_of, renderer_old_name};
@@ -957,14 +957,19 @@ pub fn parse_config(text: &str) -> PastedConfig {
             out.problems.push(format!("lines {a} and {b} {e}"));
         }
     }
+    // As Rust-DOS reports it (`almanac::with_drives_pregap`): a drive's
+    // `-pregap unreadable` makes it `unreadable`, over an `[emulator]` line
+    // too, and otherwise the `[emulator]` line, or `zeros` from the drives.
+    let has_key = out.settings.iter().any(|(s, k, _)| s == "emulator" && k == "cd_pregap");
     let pregap = if drives_pregap.iter().any(|(_, v)| v == "unreadable") {
         Some("unreadable")
+    } else if has_key {
+        None
     } else {
         drives_pregap.first().map(|_| "zeros")
     };
-    if let Some(v) = pregap
-        && !out.settings.iter().any(|(s, k, _)| s == "emulator" && k == "cd_pregap")
-    {
+    if let Some(v) = pregap {
+        out.settings.retain(|(s, k, _)| !(s == "emulator" && k == "cd_pregap"));
         out.settings.push(("emulator".into(), "cd_pregap".into(), v.into()));
     }
     out.settings.sort_by_key(|(s, k, _)| crate::settings_schema::order(s, k));
@@ -1183,8 +1188,11 @@ KEEN4E
         assert_eq!(settings("[drives]\nd = disc.cue -PREGAP Zeros\n"), ["emulator.cd_pregap=zeros"]);
         // Any drive that can't read its pregap wins over one that can.
         assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable\ne=b.cue -pregap zeros\n"), ["emulator.cd_pregap=unreadable"]);
-        // An [emulator] line wins over the drives.
-        assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable\n[emulator]\ncd_pregap=zeros\n"), ["emulator.cd_pregap=zeros"]);
+        // As Rust-DOS reports it, a drive's -pregap unreadable wins over an
+        // [emulator] line, which wins over a drive's -pregap zeros.
+        assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable\n[emulator]\ncd_pregap=zeros\n"), ["emulator.cd_pregap=unreadable"]);
+        assert_eq!(settings("[emulator]\ncd_pregap=unreadable\n[drives]\nd=a.cue -pregap zeros\n"), ["emulator.cd_pregap=unreadable"]);
+        assert_eq!(settings("[emulator]\ncd_pregap=zeros\n[drives]\nd=a.cue\n"), ["emulator.cd_pregap=zeros"]);
         // No option, or one inside a quoted path, gives nothing.
         assert!(settings("[drives]\nc=/home/someone/keen\nd=\"/x -pregap unreadable/a.cue\" cdrom\n").is_empty());
         // As in Rust-DOS, a drive's last line and a line's last option

@@ -366,9 +366,8 @@ async fn cd_pregap_is_reported_shown_to_moderators_and_handed_back() {
     assert!(queued.to_string().contains("\"cd_pregap\""), "{queued}");
 
     // The download gives it back as the report had it, from the consensus
-    // and from a blessing. Rust-DOS takes it on a drive line, which has a
-    // host path, so the INI says where it goes.
-    let ini = "[emulator]\nwin32=true\n# cd_pregap=unreadable: add -pregap unreadable to the CD drive's line in [drives]\n";
+    // and from a blessing, as an [emulator] line, which Rust-DOS reads.
+    let ini = "[emulator]\nwin32=true\ncd_pregap=unreadable\n";
     let uri = format!("/api/v1/games/{slug}/config?version={version}");
     let (_, config) = c.get(&uri).await;
     let pregap = setting(&config, "cd_pregap");

@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -181,6 +181,11 @@ const WIN32_LOCALES: &[&str] = &[
 /// What draws the 3dfx cards and the ToadForce on the host (`renderer`).
 const RENDERERS: &[&str] = &["auto", "opengl", "software"];
 
+/// How the CD's first pregap reads where the image doesn't keep it
+/// (rust-dos#3330): as a pressed disc's zeros, or as sectors a drive can't
+/// read, as some discs have.
+const CD_PREGAP: &[&str] = &["zeros", "unreadable"];
+
 const IRQS_SB: &[i64] = &[2, 3, 5, 7, 9, 10, 11, 12, 15];
 const IRQS_GUS: &[i64] = &[2, 3, 5, 7, 11, 12, 15];
 
@@ -286,6 +291,7 @@ pub static SETTINGS: &[SettingDef] = &[
     SettingDef { section: "emulator", key: "monochrome", label: "Monochrome", domain: Domain::Choice(&["off", "white", "amber", "green"], &[]) },
     SettingDef { section: "emulator", key: "hard_disk_speed", label: "Hard disk speed", domain: Domain::Choice(&["maximum", "fast", "medium", "slow"], &[]) },
     SettingDef { section: "emulator", key: "floppy_disk_speed", label: "Floppy speed", domain: Domain::Choice(&["maximum", "fast", "medium", "slow"], &[]) },
+    SettingDef { section: "emulator", key: "cd_pregap", label: "CD first pregap", domain: Domain::Choice(CD_PREGAP, &[]) },
     // [sound]
     SettingDef {
         section: "sound",
@@ -685,7 +691,9 @@ mod tests {
     /// values has every one of them here, aliases too; a range has its ends
     /// and a few values between. Change this together with [`SETTINGS`]
     /// whenever Rust-DOS's parser or `KEYS` change. `renderer`
-    /// (rust-dos#2081) is taken ahead of Rust-DOS's `KEYS`, which is to send it.
+    /// (rust-dos#2081) is taken ahead of Rust-DOS's `KEYS`, which is to send it,
+    /// and so is `cd_pregap`, the value of a CD drive's `-pregap` option
+    /// (rust-dos#3330).
     const RUST_DOS_TAKES: &[(&str, &str, &[&str])] = &[
         (
             "emulator",
@@ -738,6 +746,7 @@ mod tests {
         ("emulator", "hard_disk_speed", &["maximum", "fast", "medium", "slow"]),
         ("emulator", "floppy_disk_speed", &["maximum", "fast", "medium", "slow"]),
         ("emulator", "fps_cap", &["auto", "off", "0", "10", "60", "240"]),
+        ("emulator", "cd_pregap", &["zeros", "unreadable", "ZEROS", "Unreadable"]),
         (
             "sound",
             "sbtype",
@@ -770,7 +779,7 @@ mod tests {
     /// taken here, so a report from any setup Rust-DOS runs is accepted.
     #[test]
     fn takes_every_value_rust_dos_takes() {
-        assert_eq!(RUST_DOS_TAKES.len(), 43, "Rust-DOS's KEYS has 42, and renderer is to come");
+        assert_eq!(RUST_DOS_TAKES.len(), 44, "Rust-DOS's KEYS has 42, and renderer and cd_pregap are to come");
         assert_eq!(RUST_DOS_TAKES.len(), SETTINGS.len());
         for def in SETTINGS {
             assert!(RUST_DOS_TAKES.iter().any(|(s, k, _)| *s == def.section && *k == def.key), "{} isn't in RUST_DOS_TAKES", def.id());
@@ -797,6 +806,17 @@ mod tests {
                 assert!(values.iter().any(|v| v.eq_ignore_ascii_case(&option)), "{section}.{key}={option}, which Rust-DOS doesn't take");
             }
         }
+    }
+
+    #[test]
+    fn cd_pregap_takes_the_values_of_rust_dos_s_pregap_option() {
+        assert_eq!(norm("emulator", "cd_pregap", "Unreadable").unwrap(), "unreadable");
+        assert_eq!(norm("emulator", "cd_pregap", " zeros ").unwrap(), "zeros");
+        assert!(norm("emulator", "cd_pregap", "maybe").is_err());
+        assert!(norm("emulator", "cd_pregap", "true").is_err());
+        let def = find("emulator", "cd_pregap").unwrap();
+        assert_eq!(def.options().unwrap(), ["zeros", "unreadable"]);
+        assert_eq!(def.group(), "machine");
     }
 
     #[test]

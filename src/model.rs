@@ -599,9 +599,11 @@ pub struct PastedConfig {
 
 /// Read a Rust-DOS configuration text as `PastedConfig`. Section and key
 /// names are case-insensitive, `#` and `;` start comments, and sections
-/// the almanac doesn't take (`[drives]`, `[autoexec]`, ...) are skipped.
-/// `renderer` and the old lines it replaced are read as Rust-DOS reads them
-/// (`settings_schema::renderer_of`).
+/// the almanac doesn't take (`[drives]`, `[autoexec]`, ...) are skipped,
+/// but for the `-pregap` option of a `[drives]` line, which gives
+/// `cd_pregap` (`drive_pregap`), `unreadable` if any drive says so, unless
+/// an `[emulator]` line sets it. `renderer` and the old lines it replaced
+/// are read as Rust-DOS reads them (`settings_schema::renderer_of`).
 pub fn parse_config(text: &str) -> PastedConfig {
     use crate::settings_schema::{old_renderer_value, renderer_of, renderer_old_name};
     let mut out = PastedConfig::default();
@@ -611,6 +613,8 @@ pub fn parse_config(text: &str) -> PastedConfig {
     let mut renderer: Option<String> = None;
     let mut old_renderer: [Option<&str>; 2] = [None, None];
     let mut renderer_lines: [usize; 2] = [0, 0];
+    // The drives' `-pregap`: none, or `unreadable` if any drive says so.
+    let mut drives_pregap: Option<String> = None;
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -635,6 +639,14 @@ pub fn parse_config(text: &str) -> PastedConfig {
                     Ok(y) => out.year = Some(y),
                     Err(_) => out.problems.push(format!("line {}: the year '{value}' isn't a number", n + 1)),
                 },
+                _ => {}
+            }
+            continue;
+        }
+        if section == "drives" {
+            match drive_pregap(value) {
+                Some(Ok(v)) if drives_pregap.as_deref() != Some("unreadable") => drives_pregap = Some(v),
+                Some(Err(e)) => out.problems.push(format!("line {}: {e}", n + 1)),
                 _ => {}
             }
             continue;
@@ -694,8 +706,41 @@ pub fn parse_config(text: &str) -> PastedConfig {
             out.problems.push(format!("lines {a} and {b} {e}"));
         }
     }
+    if let Some(v) = drives_pregap
+        && !out.settings.iter().any(|(s, k, _)| s == "emulator" && k == "cd_pregap")
+    {
+        out.settings.push(("emulator".into(), "cd_pregap".into(), v));
+    }
     out.settings.sort_by_key(|(s, k, _)| crate::settings_schema::order(s, k));
     out
+}
+
+/// The `-pregap` option of a `[drives]` line's value (`D = "disc.cue" cdrom
+/// -pregap unreadable`), as `cd_pregap` takes it, if it has one. Only the
+/// option is read: the paths stay with the player. A quoted path is one
+/// word, so a path with ` -pregap ` in it isn't taken for the option.
+fn drive_pregap(value: &str) -> Option<Result<String, String>> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    for c in value.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            c => word.push(c),
+        }
+    }
+    words.push(word);
+    let at = words.iter().position(|w| w.eq_ignore_ascii_case("-pregap"))?;
+    let def = crate::settings_schema::find("emulator", "cd_pregap")?;
+    Some(match words.get(at + 1).filter(|w| !w.is_empty()) {
+        Some(v) => def.normalize(v).map_err(|_| format!("-pregap takes zeros or unreadable, not '{v}'")),
+        None => Err("-pregap needs zeros or unreadable".into()),
+    })
 }
 
 /// `games/<slug>`: lowercase ASCII words joined by dashes.
@@ -859,6 +904,24 @@ KEEN4E
         assert_eq!(p.ignored, ["emulator.scale"]);
         assert_eq!(p.problems.len(), 1, "{:?}", p.problems);
         assert!(p.problems[0].contains("sb99"));
+    }
+
+    #[test]
+    fn a_pasted_drive_s_pregap_option_is_taken_as_cd_pregap() {
+        let settings = |text: &str| parse_config(text).settings.into_iter().map(|(s, k, v)| format!("{s}.{k}={v}")).collect::<Vec<_>>();
+        assert_eq!(settings("[drives]\nD=\"~/games/disc 1.cue\" cdrom -pregap unreadable\n"), ["emulator.cd_pregap=unreadable"]);
+        assert_eq!(settings("[drives]\nd = disc.cue -PREGAP Zeros\n"), ["emulator.cd_pregap=zeros"]);
+        // Any drive that can't read its pregap wins over one that can.
+        assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable\ne=b.cue -pregap zeros\n"), ["emulator.cd_pregap=unreadable"]);
+        // An [emulator] line wins over the drives.
+        assert_eq!(settings("[drives]\nd=a.cue -pregap unreadable\n[emulator]\ncd_pregap=zeros\n"), ["emulator.cd_pregap=zeros"]);
+        // No option, or one inside a quoted path, gives nothing.
+        assert!(settings("[drives]\nc=/home/someone/keen\nd=\"/x -pregap unreadable/a.cue\" cdrom\n").is_empty());
+        let p = parse_config("[drives]\nd=a.cue -pregap maybe\ne=b.cue -pregap\n");
+        assert!(p.settings.is_empty());
+        assert_eq!(p.problems.len(), 2, "{:?}", p.problems);
+        assert!(p.problems[0].starts_with("line 2:") && p.problems[0].contains("maybe"), "{:?}", p.problems);
+        assert!(p.problems.iter().all(|e| !e.contains("a.cue")), "{:?}", p.problems);
     }
 
     #[test]

@@ -190,20 +190,21 @@ renderers and is rejected, as Rust-DOS rejects it. In a report `renderer`
 wins over the old names. In a pasted profile, line order counts, as it does
 in Rust-DOS: a `renderer` line overrides the old lines before it, and an old
 line after it overrides it for its own card. Recommendations only ever carry
-`renderer`. Rust-DOS's `KEYS` doesn't have it yet; releases without it in
-`KEYS` neither send it nor apply it.
+`renderer`. Rust-DOS releases without it in `KEYS` neither send it nor
+apply it.
 
-`emulator.cd_pregap` says how a CD's first pregap, the two seconds before
-sector 0, reads where the disc image doesn't keep it: `zeros`, as on a
-pressed disc, or `unreadable`, for a disc whose pregap a drive can't read.
-In Rust-DOS it is a drive's option, which rust-dos#3330 adds: `-pregap
-zeros`, the default, or `-pregap unreadable` on a `[drives]` line or
-`MOUNT`. The almanac takes only the option, never the drive line. A
-pasted profile gives `cd_pregap` from its drive lines' `-pregap`, from
-each drive's last line as in Rust-DOS, `unreadable` if any drive has it,
-unless an `[emulator]` line sets it. The `ini` download gives it as a
-comment that says which drive line takes it, since Rust-DOS's parser has
-no `cd_pregap` line. Rust-DOS's `KEYS` doesn't have it yet.
+`emulator.cd_pregap` says how CD drives read the first pregap, the two
+seconds before sector 0, where the disc image doesn't keep it: `zeros`, as
+on a pressed disc and Rust-DOS's default, or `unreadable`, for a disc
+whose pregap a drive can't read. Rust-DOS has it as `cd_pregap` in
+`[emulator]` and in `KEYS`. A drive's own `-pregap zeros` or `-pregap
+unreadable`, on a `[drives]` line or `MOUNT`, wins over the key for that
+drive, and a report sends `unreadable` when any drive has `-pregap
+unreadable`. A pasted profile gives `cd_pregap` the same way: from each
+drive's last line, as in Rust-DOS, `unreadable` if any drive has it, over
+an `[emulator]` line too, and otherwise the `[emulator]` line. The almanac
+takes only the option, never the drive line. The `ini` download gives it
+as a `cd_pregap` line in `[emulator]`.
 
 Rust-DOS sends every one of its almanac keys (`KEYS` in
 `rust-dos/src/almanac.rs`) with each report, and the almanac rejects a

@@ -352,7 +352,8 @@ async fn cd_pregap_is_reported_shown_to_moderators_and_handed_back() {
     assert_eq!(s, StatusCode::OK, "{r}");
     let id = r["id"].as_i64().unwrap();
 
-    // Stored as sent, normalised, and shown with the report and in the moderation queue.
+    // Stored as sent, normalised, and shown with the report and in the
+    // moderation queue.
     let (_, stored) = c.get(&format!("/api/v1/reports/{id}")).await;
     assert!(stored["settings"].as_array().unwrap().iter().any(|s| s["section"] == "emulator" && s["key"] == "cd_pregap" && s["value"] == "unreadable"), "{stored}");
     let (_, reports) = c.get(&format!("/api/v1/games/{slug}/reports")).await;
@@ -362,17 +363,20 @@ async fn cd_pregap_is_reported_shown_to_moderators_and_handed_back() {
     let queued = queue.as_array().unwrap().iter().find(|q| q.to_string().contains(&format!("\"id\":{id}"))).unwrap_or_else(|| panic!("{queue}"));
     assert!(queued.to_string().contains("\"cd_pregap\""), "{queued}");
 
-    // The download gives it back as the report had it, from the consensus and from a blessing.
+    // The download gives it back as the report had it, from the consensus
+    // and from a blessing. Rust-DOS takes it on a drive line, which has a
+    // host path, so the INI says where it goes.
+    let ini = "[emulator]\nwin32=true\n# cd_pregap=unreadable: add -pregap unreadable to the CD drive's line in [drives]\n";
     let uri = format!("/api/v1/games/{slug}/config?version={version}");
     let (_, config) = c.get(&uri).await;
     let pregap = setting(&config, "cd_pregap");
     assert_eq!((pregap["section"].as_str(), pregap["value"].as_str()), (Some("emulator"), Some("unreadable")));
-    assert_eq!(config["ini"], "[emulator]\nwin32=true\ncd_pregap=unreadable\n");
+    assert_eq!(config["ini"], ini);
     let (s, _) = c.call(Method::POST, &format!("/api/v1/reports/{id}/bless"), None, Some(&token), "198.51.100.9", None).await;
     assert_eq!(s, StatusCode::OK);
     let (_, config) = c.get(&uri).await;
     assert_eq!(config["source"]["kind"], "blessed");
-    assert_eq!(config["ini"], "[emulator]\nwin32=true\ncd_pregap=unreadable\n");
+    assert_eq!(config["ini"], ini);
 
     let (_, schema) = c.get("/api/v1/schema").await;
     let def = schema["settings"].as_array().unwrap().iter().find(|s| s["key"] == "cd_pregap").unwrap().clone();

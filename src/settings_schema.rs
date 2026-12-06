@@ -503,7 +503,14 @@ pub fn warnings(settings: &[(String, String, String)]) -> Vec<String> {
     out
 }
 
-/// An INI fragment Rust-DOS's config parser reads as-is.
+/// Settings that Rust-DOS takes as an option on a `[drives]` line, which
+/// has a host path the almanac doesn't know, and not as a line of their
+/// own: (section, key, the option, the drive it goes on).
+const DRIVE_OPTIONS: &[(&str, &str, &str, &str)] = &[("emulator", "cd_pregap", "-pregap", "CD drive")];
+
+/// An INI fragment Rust-DOS's config parser reads as-is. A setting of
+/// `DRIVE_OPTIONS` is a comment that says which drive line takes it, as
+/// Rust-DOS's parser warns about a line it has no setting for.
 pub fn to_ini<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -> String {
     type Section<'s> = (&'s str, Vec<(&'s str, &'s str)>);
     let mut by_section: BTreeMap<usize, Section> = BTreeMap::new();
@@ -519,7 +526,12 @@ pub fn to_ini<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str, &'a str)
         }
         out.push_str(&format!("[{section}]\n"));
         for (k, v) in keys {
-            out.push_str(&format!("{k}={v}\n"));
+            let line = match DRIVE_OPTIONS.iter().find(|(s, key, ..)| *s == section && *key == k) {
+                Some((_, _, option, drive)) => format!("# {k}={v}: add {option} {v} to the {drive}'s line in [drives]"),
+                None => format!("{k}={v}"),
+            };
+            out.push_str(&line);
+            out.push('\n');
         }
     }
     out
@@ -568,6 +580,12 @@ mod tests {
     fn ini_is_in_section_and_schema_order() {
         let ini = to_ini([("sound", "sbtype", "sb16"), ("emulator", "memsize", "16"), ("emulator", "cpu", "486")]);
         assert_eq!(ini, "[emulator]\ncpu=486\nmemsize=16\n\n[sound]\nsbtype=sb16\n");
+    }
+
+    #[test]
+    fn ini_says_which_drive_line_takes_cd_pregap() {
+        let ini = to_ini([("emulator", "cd_pregap", "unreadable"), ("emulator", "cpu", "486")]);
+        assert_eq!(ini, "[emulator]\ncpu=486\n# cd_pregap=unreadable: add -pregap unreadable to the CD drive's line in [drives]\n");
     }
 
     #[test]
@@ -686,14 +704,14 @@ mod tests {
     }
 
     /// What Rust-DOS's configuration parser takes for each of its almanac
-    /// keys (`KEYS` in `rust-dos/src/almanac.rs`), from `src/config/parse.rs`,
-    /// `src/config/types.rs` and the types they call. A setting with a list of
-    /// values has every one of them here, aliases too; a range has its ends
-    /// and a few values between. Change this together with [`SETTINGS`]
-    /// whenever Rust-DOS's parser or `KEYS` change. `renderer`
-    /// (rust-dos#2081) is taken ahead of Rust-DOS's `KEYS`, which is to send it,
-    /// and so is `cd_pregap`, the value of a CD drive's `-pregap` option
-    /// (rust-dos#3330).
+    /// keys (`KEYS` in `rust-dos/src/almanac.rs`), from
+    /// `src/config/parse.rs`, `src/config/types.rs` and the types they
+    /// call. A setting with a list of values has every one of them here,
+    /// aliases too; a range has its ends and a few values between. Change
+    /// this together with [`SETTINGS`] whenever Rust-DOS's parser or `KEYS`
+    /// change. `renderer` (rust-dos#2081) is taken ahead of Rust-DOS's
+    /// `KEYS`, which is to send it, and so is `cd_pregap`, the value of a
+    /// CD drive's `-pregap` option (rust-dos#3330).
     const RUST_DOS_TAKES: &[(&str, &str, &[&str])] = &[
         (
             "emulator",

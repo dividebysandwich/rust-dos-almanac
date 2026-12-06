@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -175,7 +175,7 @@ const DOS_PRESETS: &[&str] = &["5.00", "6.22", "7.00", "7.10"];
 const WIN32_LOCALES: &[&str] = &[
     "en-US", "ru-RU", "pl-PL", "cs-CZ", "hu-HU", "el-GR", "tr-TR", "lt-LT", "lv-LV", "et-EE", "be-BY", "bg-BG",
     "sr-Cyrl-YU", "uk-UA", "hr-HR", "ro-RO", "sr-Latn-YU", "sk-SK", "sl-SI", "da-DK", "de-DE", "en-GB", "es-ES",
-    "fi-FI", "fr-FR", "it-IT", "nb-NO", "nl-NL", "pt-BR", "pt-PT", "sv-SE",
+    "fi-FI", "fr-FR", "it-IT", "nb-NO", "nl-NL", "pt-BR", "pt-PT", "sv-SE", "ja-JP", "zh-CN", "ko-KR", "zh-TW",
 ];
 
 /// What draws the 3dfx cards and the ToadForce on the host (`renderer`).
@@ -632,7 +632,9 @@ mod tests {
         assert!(norm("emulator", "win32_desktop", "1280x1024").is_err());
         assert_eq!(norm("emulator", "win32_locale", "ru_ru").unwrap(), "ru-RU");
         assert_eq!(norm("emulator", "win32_locale", "SR-LATN-YU").unwrap(), "sr-Latn-YU");
-        assert!(norm("emulator", "win32_locale", "ja-JP").is_err());
+        assert_eq!(norm("emulator", "win32_locale", "JA_jp").unwrap(), "ja-JP");
+        assert_eq!(norm("emulator", "win32_locale", "zh-tw").unwrap(), "zh-TW");
+        assert!(norm("emulator", "win32_locale", "th-TH").is_err());
         assert_eq!(find("emulator", "win32_desktop").unwrap().group(), "windows");
         assert_eq!(find("emulator", "win32_locale").unwrap().group(), "windows");
     }
@@ -739,7 +741,8 @@ mod tests {
             &[
                 "en-US", "ru-RU", "pl-PL", "cs-CZ", "hu-HU", "el-GR", "tr-TR", "lt-LT", "lv-LV", "et-EE", "be-BY", "bg-BG",
                 "sr-Cyrl-YU", "uk-UA", "hr-HR", "ro-RO", "sr-Latn-YU", "sk-SK", "sl-SI", "da-DK", "de-DE", "en-GB", "es-ES",
-                "fi-FI", "fr-FR", "it-IT", "nb-NO", "nl-NL", "pt-BR", "pt-PT", "sv-SE",
+                "fi-FI", "fr-FR", "it-IT", "nb-NO", "nl-NL", "pt-BR", "pt-PT", "sv-SE", "ja-JP", "zh-CN", "ko-KR",
+                "zh-TW",
             ],
         ),
         ("emulator", "voodoo", BOOL),

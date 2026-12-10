@@ -10,7 +10,15 @@ use rust_dos_almanac::model::Role;
 use rust_dos_almanac::server::{self, config::Config, service::users};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
+use std::sync::Mutex;
 use tower::ServiceExt;
+
+/// Held while a test builds its router. Building one renders the app to list
+/// its routes, with resource loading switched off by a flag that is one for
+/// the whole process: a test that finishes first switches it back on while
+/// another is still rendering, whose resources then load outside a request
+/// and panic for want of the `AppState` context.
+static ROUTE_LIST: Mutex<()> = Mutex::new(());
 
 struct Client {
     app: Router,
@@ -20,7 +28,11 @@ impl Client {
     async fn new() -> (Self, rust_dos_almanac::server::state::AppState) {
         let leptos = LeptosOptions::builder().output_name("rust-dos-almanac").build();
         let state = server::build_state(&Config::for_tests(), leptos).await.unwrap();
-        (Client { app: server::router(state.clone()) }, state)
+        let app = {
+            let _one_at_a_time = ROUTE_LIST.lock().unwrap_or_else(|e| e.into_inner());
+            server::router(state.clone())
+        };
+        (Client { app }, state)
     }
 
     async fn call(&self, method: Method, uri: &str, body: Option<Value>, token: Option<&str>, peer: &str, cf_ip: Option<&str>) -> (StatusCode, Value) {

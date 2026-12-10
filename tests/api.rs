@@ -302,7 +302,7 @@ async fn windows_flow() {
     let (_, v) = c.call(Method::PATCH, &format!("/api/v1/versions/{keen_v}"), Some(json!({"platform": null})), Some(&token), "198.51.100.9", None).await;
     assert_eq!(v["platform"], Value::Null, "null clears it");
     let (_, schema) = c.get("/api/v1/schema").await;
-    assert_eq!(schema["version"], 9);
+    assert_eq!(schema["version"], 10);
     assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_depth" && s["group"] == "windows"));
 }
 

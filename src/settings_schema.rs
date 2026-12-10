@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -32,6 +32,9 @@ pub enum Domain {
     FpsCap,
     /// A locale name such as "ru-RU", in any case, with a hyphen or an underscore.
     Locale(&'static [&'static str]),
+    /// A CD-ROM drive's speed: `max` (or `maximum`), or 1 to 72 with an
+    /// optional `x` ("2x", "2"), stored as "max" or "2x".
+    CdSpeed,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +75,7 @@ impl SettingDef {
             Domain::DosVersion => Some(DOS_PRESETS.iter().map(|v| v.to_string()).collect()),
             Domain::Locale(values) => Some(values.iter().map(|v| v.to_string()).collect()),
             Domain::FpsCap => Some(["auto", "off"].into_iter().map(String::from).chain(FPS_CAP_PRESETS.iter().map(|v| v.to_string())).collect()),
+            Domain::CdSpeed => Some(std::iter::once("max".to_string()).chain((1..=MAX_CD_SPEED).map(|n| format!("{n}x"))).collect()),
             Domain::Cycles => None,
         }
     }
@@ -138,6 +142,13 @@ impl SettingDef {
                 let value = value.replace('_', "-");
                 values.iter().find(|v| v.eq_ignore_ascii_case(&value)).map(|v| v.to_string()).ok_or_else(bad)
             }
+            Domain::CdSpeed => {
+                if value == "max" || value == "maximum" {
+                    return Ok("max".into());
+                }
+                let n: u32 = value.strip_suffix('x').unwrap_or(&value).trim_end().parse().map_err(|_| bad())?;
+                if (1..=MAX_CD_SPEED).contains(&n) { Ok(format!("{n}x")) } else { Err(bad()) }
+            }
             Domain::FpsCap => match value.as_str() {
                 "auto" => Ok("auto".into()),
                 "off" | "0" => Ok("off".into()),
@@ -156,6 +167,7 @@ impl SettingDef {
             Domain::Cycles => normalized.trim_start_matches("auto ").parse().ok(),
             Domain::HexPort(_) => u16::from_str_radix(normalized, 16).ok().map(f64::from),
             Domain::DosVersion => normalized.parse().ok(),
+            Domain::CdSpeed => normalized.strip_suffix('x').and_then(|n| n.parse().ok()),
             _ => None,
         }
     }
@@ -167,6 +179,8 @@ pub const MIN_CYCLES: u32 = 100;
 pub const MAX_CYCLES: u32 = 2_000_000;
 pub const MIN_FPS_CAP: u32 = 10;
 pub const MAX_FPS_CAP: u32 = 240;
+/// The fastest CD-ROM drive Rust-DOS has (`cdrom::timing::MAX_RATED`).
+pub const MAX_CD_SPEED: u32 = 72;
 const FPS_CAP_PRESETS: &[u32] = &[30, 35, 50, 60, 70, 72, 75, 85, 100, 120, 144];
 const MEMSIZE_PRESETS: &[i64] = &[2, 4, 8, 16, 32, 48, 64, 128, 256, 512];
 const DOS_PRESETS: &[&str] = &["5.00", "6.22", "7.00", "7.10"];
@@ -292,6 +306,7 @@ pub static SETTINGS: &[SettingDef] = &[
     SettingDef { section: "emulator", key: "hard_disk_speed", label: "Hard disk speed", domain: Domain::Choice(&["maximum", "fast", "medium", "slow"], &[]) },
     SettingDef { section: "emulator", key: "floppy_disk_speed", label: "Floppy speed", domain: Domain::Choice(&["maximum", "fast", "medium", "slow"], &[]) },
     SettingDef { section: "emulator", key: "cd_pregap", label: "CD first pregap", domain: Domain::Choice(CD_PREGAP, &[]) },
+    SettingDef { section: "emulator", key: "cd_speed", label: "CD-ROM speed", domain: Domain::CdSpeed },
     // [sound]
     SettingDef {
         section: "sound",
@@ -669,7 +684,7 @@ mod tests {
                     ("win32_depth", "16"), ("win32_desktop", "800x600"), ("win32_locale", "en-US"), ("voodoo", "false"),
                     ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("composite", "auto"),
                     ("monochrome", "off"), ("hard_disk_speed", "fast"), ("floppy_disk_speed", "fast"), ("fps_cap", "auto"),
-                    ("renderer", "auto"), ("cd_pregap", "zeros"),
+                    ("renderer", "auto"), ("cd_pregap", "zeros"), ("cd_speed", "max"),
                 ],
             ),
             (
@@ -687,7 +702,7 @@ mod tests {
             .map(|(section, keys)| (section.to_string(), keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
             .collect();
         let out = normalize_all(&input).unwrap();
-        assert_eq!(out.len(), 44, "Rust-DOS's KEYS has 44");
+        assert_eq!(out.len(), 45, "Rust-DOS's KEYS has 45");
         for (section, keys) in sent {
             for (key, value) in *keys {
                 assert!(out.iter().any(|(s, k, v)| s == section && k == key && v == value), "{section}.{key}={value}");
@@ -756,6 +771,7 @@ mod tests {
         ("emulator", "floppy_disk_speed", &["maximum", "fast", "medium", "slow"]),
         ("emulator", "fps_cap", &["auto", "off", "0", "10", "60", "240"]),
         ("emulator", "cd_pregap", &["zeros", "unreadable", "ZEROS", "Unreadable"]),
+        ("emulator", "cd_speed", &["max", "maximum", "MAX", "1x", "1", "2x", "2", "8X", " 4x ", "72x", "72"]),
         (
             "sound",
             "sbtype",
@@ -788,7 +804,7 @@ mod tests {
     /// taken here, so a report from any setup Rust-DOS runs is accepted.
     #[test]
     fn takes_every_value_rust_dos_takes() {
-        assert_eq!(RUST_DOS_TAKES.len(), 44, "Rust-DOS's KEYS has 44");
+        assert_eq!(RUST_DOS_TAKES.len(), 45, "Rust-DOS's KEYS has 45");
         assert_eq!(RUST_DOS_TAKES.len(), SETTINGS.len());
         for def in SETTINGS {
             assert!(RUST_DOS_TAKES.iter().any(|(s, k, _)| *s == def.section && *k == def.key), "{} isn't in RUST_DOS_TAKES", def.id());
@@ -815,6 +831,27 @@ mod tests {
                 assert!(values.iter().any(|v| v.eq_ignore_ascii_case(&option)), "{section}.{key}={option}, which Rust-DOS doesn't take");
             }
         }
+    }
+
+    #[test]
+    fn cd_speed_takes_max_or_1x_to_72x() {
+        assert_eq!(norm("emulator", "cd_speed", "MAX").unwrap(), "max");
+        assert_eq!(norm("emulator", "cd_speed", "maximum").unwrap(), "max");
+        assert_eq!(norm("emulator", "cd_speed", "2").unwrap(), "2x");
+        assert_eq!(norm("emulator", "cd_speed", " 72X ").unwrap(), "72x");
+        for bad in ["0", "0x", "73x", "x", "fast", "-2", "2.5x"] {
+            assert!(norm("emulator", "cd_speed", bad).is_err(), "{bad}");
+        }
+        let def = find("emulator", "cd_speed").unwrap();
+        let options = def.options().unwrap();
+        assert_eq!(options.len(), 73);
+        assert_eq!((options[0].as_str(), options[1].as_str(), options[72].as_str()), ("max", "1x", "72x"));
+        for option in &options {
+            assert_eq!(&def.normalize(option).unwrap(), option, "an offered value is stored as it is");
+        }
+        assert_eq!(def.numeric_value("4x"), Some(4.0));
+        assert_eq!(def.numeric_value("max"), None);
+        assert_eq!(def.group(), "machine");
     }
 
     #[test]

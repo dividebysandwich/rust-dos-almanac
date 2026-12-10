@@ -254,7 +254,7 @@ async fn windows_flow() {
     // Windows settings in a report.
     let report = |depth: &str| json!({"game": slug, "version_id": version, "rating": "green",
         "settings": {"emulator": {"win32": "on", "win32_version": "98SE", "win32_depth": depth, "cpu": "pentium_ii"}}});
-    let (s, r) = c.post("/api/v1/reports", report("24"), "203.0.113.20").await;
+    let (s, r) = c.post("/api/v1/reports", report("15"), "203.0.113.20").await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
     let (s, r) = c.post("/api/v1/reports", report("16"), "203.0.113.21").await;
     assert_eq!(s, StatusCode::OK, "{r}");

@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -263,7 +263,7 @@ pub static SETTINGS: &[SettingDef] = &[
     SettingDef { section: "emulator", key: "dos_version", label: "DOS version", domain: Domain::DosVersion },
     SettingDef { section: "emulator", key: "win32", label: "Built-in Windows", domain: Domain::Bool },
     SettingDef { section: "emulator", key: "win32_version", label: "Windows version", domain: Domain::Choice(&["95", "98", "98se"], &[]) },
-    SettingDef { section: "emulator", key: "win32_depth", label: "Windows colour depth", domain: Domain::Choice(&["auto", "8", "16"], &[]) },
+    SettingDef { section: "emulator", key: "win32_depth", label: "Windows colour depth", domain: Domain::Choice(&["auto", "8", "16", "24", "32"], &[]) },
     SettingDef { section: "emulator", key: "win32_desktop", label: "Windows desktop size", domain: Domain::Choice(&["640x480", "800x600", "1024x768"], &[]) },
     SettingDef { section: "emulator", key: "win32_locale", label: "Windows locale", domain: Domain::Locale(WIN32_LOCALES) },
     SettingDef { section: "emulator", key: "fps_cap", label: "Frame rate cap", domain: Domain::FpsCap },
@@ -583,11 +583,12 @@ mod tests {
     }
 
     #[test]
-    fn win32_depth_takes_auto_8_or_16() {
+    fn win32_depth_takes_auto_8_16_24_or_32() {
         assert_eq!(norm("emulator", "win32_depth", "AUTO").unwrap(), "auto");
         assert_eq!(norm("emulator", "win32_depth", "8").unwrap(), "8");
-        assert!(norm("emulator", "win32_depth", "24").is_err());
-        assert!(norm("emulator", "win32_depth", "32").is_err());
+        assert_eq!(norm("emulator", "win32_depth", "24").unwrap(), "24");
+        assert_eq!(norm("emulator", "win32_depth", "32").unwrap(), "32");
+        assert!(norm("emulator", "win32_depth", "15").is_err());
     }
 
     #[test]
@@ -733,7 +734,7 @@ mod tests {
         ("emulator", "dos_version", &["2", "5", "5.0", "6.22", "7.1", "7.10", "9.99"]),
         ("emulator", "win32", BOOL),
         ("emulator", "win32_version", &["95", "98", "98se"]),
-        ("emulator", "win32_depth", &["auto", "8", "16"]),
+        ("emulator", "win32_depth", &["auto", "8", "16", "24", "32"]),
         ("emulator", "win32_desktop", &["640x480", "800x600", "1024x768"]),
         (
             "emulator",

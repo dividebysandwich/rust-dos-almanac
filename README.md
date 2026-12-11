@@ -60,7 +60,7 @@ Other commands: `migrate`, `set-password <user>`.
 
 | Method & path | Who | |
 |---|---|---|
-| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`) |
+| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`) |
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
@@ -163,7 +163,7 @@ game's own installer and program.
 Versions take `"platform": "dos" | "win16" | "win32"` in `POST /games`
 (`version`), `POST /games/{slug}/versions` and `PATCH /versions/{id}`
 (`null` clears it). Windows settings are `emulator.win32`,
-`win32_version` (`95`, `98`, `98se`), `win32_depth` (`auto`, `8`, `16`),
+`win32_version` (`95`, `98`, `98se`), `win32_depth` (`auto`, `8`, `16`, `24`, `32`),
 `win32_desktop` (`640x480`, `800x600`, `1024x768`) and `win32_locale`
 (the built-in Windows' system locales, such as `en-US` or `ru-RU`).
 Rust-DOS's `win32_dlls*` and `win32_trace`, and a profile's `[game] windows=`

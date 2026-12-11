@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 10;
+pub const SCHEMA_VERSION: u32 = 11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -192,6 +192,15 @@ const WIN32_LOCALES: &[&str] = &[
     "fi-FI", "fr-FR", "it-IT", "nb-NO", "nl-NL", "pt-BR", "pt-PT", "sv-SE", "ja-JP", "zh-CN", "ko-KR", "zh-TW",
 ];
 
+/// When the built-in Windows runs Windows programs (`win32`): on demand,
+/// when DOS loads one (`auto`, Rust-DOS's default since rust-dos#3299),
+/// always (`true`) or never (`false`).
+const WIN32_MODES: &[&str] = &["auto", "true", "false"];
+
+/// The other spellings of a yes or no that Rust-DOS's `parse_bool` takes,
+/// for a choice whose values include `true` and `false`.
+const BOOL_ALIASES: &[(&str, &str)] = &[("on", "true"), ("yes", "true"), ("1", "true"), ("off", "false"), ("no", "false"), ("0", "false")];
+
 /// What draws the 3dfx cards and the ToadForce on the host (`renderer`).
 const RENDERERS: &[&str] = &["auto", "opengl", "software"];
 
@@ -275,7 +284,7 @@ pub static SETTINGS: &[SettingDef] = &[
     SettingDef { section: "emulator", key: "dpmi", label: "DPMI", domain: Domain::Bool },
     SettingDef { section: "emulator", key: "dos_high", label: "DOS=HIGH", domain: Domain::Bool },
     SettingDef { section: "emulator", key: "dos_version", label: "DOS version", domain: Domain::DosVersion },
-    SettingDef { section: "emulator", key: "win32", label: "Built-in Windows", domain: Domain::Bool },
+    SettingDef { section: "emulator", key: "win32", label: "Built-in Windows", domain: Domain::Choice(WIN32_MODES, BOOL_ALIASES) },
     SettingDef { section: "emulator", key: "win32_version", label: "Windows version", domain: Domain::Choice(&["95", "98", "98se"], &[]) },
     SettingDef { section: "emulator", key: "win32_depth", label: "Windows colour depth", domain: Domain::Choice(&["auto", "8", "16", "24", "32"], &[]) },
     SettingDef { section: "emulator", key: "win32_desktop", label: "Windows desktop size", domain: Domain::Choice(&["640x480", "800x600", "1024x768"], &[]) },
@@ -504,15 +513,17 @@ pub fn warnings(settings: &[(String, String, String)]) -> Vec<String> {
             out.push(format!("{mem} MB is more than a {cpu} system takes ({cap} MB)"));
         }
     }
-    let windows = get("win32") == Some("true");
-    if !windows {
+    // Only `false` keeps the built-in Windows from running: `auto`, and no
+    // `win32` line (whose default is `auto`), start it for a Windows program.
+    if get("win32") == Some("false") {
         for key in ["win32_version", "win32_depth", "win32_desktop", "win32_locale"] {
             if get(key).is_some() {
-                out.push(format!("{key} has no effect without win32=true"));
+                out.push(format!("{key} has no effect with win32=false"));
             }
         }
     }
-    if windows && matches!(get("cpu"), Some("386" | "486")) {
+    // With `auto` the settings don't say whether a Windows program ran.
+    if get("win32") == Some("true") && matches!(get("cpu"), Some("386" | "486")) {
         out.push("many Windows 9x games need a Pentium or better (RDTSC, MMX)".into());
     }
     out
@@ -680,7 +691,7 @@ mod tests {
                 &[
                     ("machine", "svga_toadforce"), ("cpu", "pentium_ii"), ("core", "auto"), ("fpu", "exact"),
                     ("cycles", "auto"), ("memsize", "64"), ("ems", "true"), ("umb", "true"), ("dpmi", "true"),
-                    ("dos_high", "true"), ("dos_version", "7.10"), ("win32", "true"), ("win32_version", "98se"),
+                    ("dos_high", "true"), ("dos_version", "7.10"), ("win32", "auto"), ("win32_version", "98se"),
                     ("win32_depth", "16"), ("win32_desktop", "800x600"), ("win32_locale", "en-US"), ("voodoo", "false"),
                     ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("composite", "auto"),
                     ("monochrome", "off"), ("hard_disk_speed", "fast"), ("floppy_disk_speed", "fast"), ("fps_cap", "auto"),
@@ -747,7 +758,7 @@ mod tests {
         ("emulator", "dpmi", BOOL),
         ("emulator", "dos_high", BOOL),
         ("emulator", "dos_version", &["2", "5", "5.0", "6.22", "7.1", "7.10", "9.99"]),
-        ("emulator", "win32", BOOL),
+        ("emulator", "win32", &["auto", "AUTO", "Auto", "true", "on", "yes", "1", "false", "off", "no", "0", "TRUE", "Off"]),
         ("emulator", "win32_version", &["95", "98", "98se"]),
         ("emulator", "win32_depth", &["auto", "8", "16", "24", "32"]),
         ("emulator", "win32_desktop", &["640x480", "800x600", "1024x768"]),
@@ -910,13 +921,31 @@ mod tests {
     }
 
     #[test]
+    fn win32_takes_auto_true_or_false() {
+        assert_eq!(norm("emulator", "win32", "AUTO").unwrap(), "auto");
+        assert_eq!(norm("emulator", "win32", " auto ").unwrap(), "auto");
+        for (raw, value) in [("true", "true"), ("On", "true"), ("yes", "true"), ("1", "true"), ("FALSE", "false"), ("off", "false"), ("no", "false"), ("0", "false")] {
+            assert_eq!(norm("emulator", "win32", raw).unwrap(), value, "{raw}");
+        }
+        for bad in ["sometimes", "2", "", "automatic"] {
+            assert!(norm("emulator", "win32", bad).is_err(), "{bad}");
+        }
+        let def = find("emulator", "win32").unwrap();
+        assert_eq!(def.options().unwrap(), ["auto", "true", "false"]);
+        assert_eq!(def.group(), "windows");
+    }
+
+    #[test]
     fn windows_warnings() {
         let s = |list: &[(&str, &str)]| list.iter().map(|(k, v)| ("emulator".to_string(), k.to_string(), v.to_string())).collect::<Vec<_>>();
-        assert_eq!(warnings(&s(&[("win32_depth", "8")])).len(), 1);
         assert_eq!(warnings(&s(&[("win32", "false"), ("win32_version", "98se"), ("win32_depth", "16")])).len(), 2);
-        assert_eq!(warnings(&s(&[("win32_desktop", "800x600"), ("win32_locale", "de-DE")])).len(), 2);
+        assert_eq!(warnings(&s(&[("win32", "false"), ("win32_desktop", "800x600"), ("win32_locale", "de-DE")])).len(), 2);
         assert_eq!(warnings(&s(&[("win32", "true"), ("cpu", "486")])).len(), 1);
         assert!(warnings(&s(&[("win32", "true"), ("cpu", "pentium_ii"), ("win32_depth", "8")])).is_empty());
+        // `auto`, and no win32 line (Rust-DOS's default is auto), run Windows programs.
+        assert!(warnings(&s(&[("win32", "auto"), ("win32_version", "98se"), ("win32_depth", "16"), ("win32_locale", "de-DE")])).is_empty());
+        assert!(warnings(&s(&[("win32_depth", "8"), ("win32_desktop", "800x600")])).is_empty());
+        assert!(warnings(&s(&[("win32", "auto"), ("cpu", "486")])).is_empty());
     }
 
     #[test]

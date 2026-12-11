@@ -10,7 +10,15 @@ use rust_dos_almanac::model::Role;
 use rust_dos_almanac::server::{self, config::Config, service::users};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
+use std::sync::Mutex;
 use tower::ServiceExt;
+
+/// Held while a test builds its router. Building one renders the app to list
+/// its routes, with resource loading switched off by a flag that is one for
+/// the whole process: a test that finishes first switches it back on while
+/// another is still rendering, whose resources then load outside a request
+/// and panic for want of the `AppState` context.
+static ROUTE_LIST: Mutex<()> = Mutex::new(());
 
 struct Client {
     app: Router,
@@ -20,7 +28,11 @@ impl Client {
     async fn new() -> (Self, rust_dos_almanac::server::state::AppState) {
         let leptos = LeptosOptions::builder().output_name("rust-dos-almanac").build();
         let state = server::build_state(&Config::for_tests(), leptos).await.unwrap();
-        (Client { app: server::router(state.clone()) }, state)
+        let app = {
+            let _one_at_a_time = ROUTE_LIST.lock().unwrap_or_else(|e| e.into_inner());
+            server::router(state.clone())
+        };
+        (Client { app }, state)
     }
 
     async fn call(&self, method: Method, uri: &str, body: Option<Value>, token: Option<&str>, peer: &str, cf_ip: Option<&str>) -> (StatusCode, Value) {
@@ -254,7 +266,7 @@ async fn windows_flow() {
     // Windows settings in a report.
     let report = |depth: &str| json!({"game": slug, "version_id": version, "rating": "green",
         "settings": {"emulator": {"win32": "on", "win32_version": "98SE", "win32_depth": depth, "cpu": "pentium_ii"}}});
-    let (s, r) = c.post("/api/v1/reports", report("24"), "203.0.113.20").await;
+    let (s, r) = c.post("/api/v1/reports", report("15"), "203.0.113.20").await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
     let (s, r) = c.post("/api/v1/reports", report("16"), "203.0.113.21").await;
     assert_eq!(s, StatusCode::OK, "{r}");

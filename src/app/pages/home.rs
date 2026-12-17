@@ -188,7 +188,7 @@ fn ShareWindow() -> impl IntoView {
     view! {
         <Window title="Share your settings" class="prose">
             <p>"Does a game run well for you? Send your settings, with no copying line by line:"</p>
-            <ul class="share">
+            <ul class="share" role="list">
                 <li>
                     <b>"In Rust-DOS: "</b>
                     "start the game, press Ctrl+F12 and choose Report settings to Almanac on the Emulator page."
@@ -205,7 +205,7 @@ fn ShareWindow() -> impl IntoView {
                     " sends a game profile's settings."
                 </li>
             </ul>
-            <p class="muted">"Reports carry the machine's settings, the game's details and its program's file name and checksums, never your drives, paths or commands."</p>
+            <p class="muted">"Reports carry the machine's settings, the game's details, your rating and your notes. Rust-DOS adds its version and the program's file name, size and checksums. Your drives, paths and commands are never sent."</p>
         </Window>
     }
 }

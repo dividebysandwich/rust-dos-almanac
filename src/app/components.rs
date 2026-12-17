@@ -256,18 +256,24 @@ pub fn PlatformSelect(#[prop(default = None)] value: Option<crate::model::Platfo
 /// what the form around it takes.
 #[component]
 pub fn PasteConfig(hint: &'static str) -> impl IntoView {
-    let text = RwSignal::new(String::new());
     let outcome = RwSignal::new(None::<(String, bool)>);
     let file = NodeRef::<leptos::html::Input>::new();
+    // The text stays in the box alone: a signal bound to it would empty a
+    // box that was pasted into before the page finished loading.
+    let text = NodeRef::<leptos::html::Textarea>::new();
     let fill = move || {
-        let pasted = crate::model::parse_config(&text.get_untracked());
-        outcome.set(Some(fill_form(&pasted)));
+        if let Some(area) = text.get_untracked() {
+            let pasted = crate::model::parse_config(&area.value());
+            outcome.set(Some(fill_form(&pasted)));
+        }
     };
     let on_file = move |_| {
         if let Some(input) = file.get_untracked() {
             read_file(&input, move |read| match read {
                 Ok(t) => {
-                    text.set(t);
+                    if let Some(area) = text.get_untracked() {
+                        area.set_value(&t);
+                    }
                     fill();
                 }
                 Err(e) => outcome.set(Some((e, true))),
@@ -283,7 +289,7 @@ pub fn PasteConfig(hint: &'static str) -> impl IntoView {
         <fieldset class="paste-config">
             <legend>"Have a Rust-DOS .conf? Let it fill in the form"</legend>
             <p class="form-buttons">
-                <button type="button" class="btn" on:click=choose>
+                <button type="button" class="btn" aria-describedby="f-paste-hint" on:click=choose>
                     "Choose the .conf file"
                 </button>
                 <input type="file" hidden=true accept=".conf,.ini,.txt" aria-label="The .conf file" node_ref=file on:change=on_file />
@@ -299,10 +305,10 @@ pub fn PasteConfig(hint: &'static str) -> impl IntoView {
 name=Commander Keen 4
 [emulator]
 cpu=486"
-                    prop:value=move || text.get()
-                    on:input=move |ev| text.set(event_target_value(&ev))
+                    aria-describedby="f-paste-hint"
+                    node_ref=text
                 ></textarea>
-                <p class="hint">{hint}</p>
+                <p id="f-paste-hint" class="hint">{hint}</p>
             </div>
             <p class="form-buttons">
                 <button type="button" class="btn" on:click=move |_| fill()>
@@ -355,8 +361,8 @@ fn read_file(input: &leptos::web_sys::HtmlInputElement, done: impl Fn(Result<Str
 fn read_file<T>(_: &T, _: impl Fn(Result<String, String>) + 'static) {}
 
 /// Put `pasted` into the form's fields, the settings' all set again so
-/// the form has the profile's and no others. What it did, and whether
-/// something couldn't be taken.
+/// the form has the profile's and no others, and the key too. What it did,
+/// and whether something couldn't be taken.
 #[cfg(feature = "hydrate")]
 fn fill_form(pasted: &crate::model::PastedConfig) -> (String, bool) {
     use leptos::web_sys::{HtmlInputElement, HtmlOptionElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -389,6 +395,9 @@ fn fill_form(pasted: &crate::model::PastedConfig) -> (String, bool) {
             set(&format!("s-{}-{}", d.section, d.key), "");
         }
     }
+    // The key is in a hidden field, so nobody would see or clear the one of
+    // a profile taken before this text.
+    set("f-key", "");
     let mut filled = Vec::new();
     let settings = pasted.settings.iter().filter(|(s, k, v)| set(&format!("s-{s}-{k}"), v)).count();
     if settings > 0 {

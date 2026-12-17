@@ -102,8 +102,9 @@ staff edit the game or version, the key no longer does; a wrong key gets
 `POST /games` for a name that is taken answers 409 with the existing
 game's slug as `game`, to report on it or add a version to it instead.
 
-The report and new game forms take a pasted game profile and fill
-themselves in from it, in the browser (`model::parse_config`).
+The report and new game forms take a game profile, chosen as a file or
+pasted, and fill themselves in from it, in the browser
+(`model::parse_config`). The file itself is never sent.
 
 Report settings are `{"emulator": {"cpu": "486", "memsize": "16"}, "sound": {"sbtype": "sb16"}}`.
 They are validated against the values Rust-DOS accepts (`src/settings_schema.rs`)

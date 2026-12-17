@@ -247,64 +247,122 @@ pub fn PlatformSelect(#[prop(default = None)] value: Option<crate::model::Platfo
     }
 }
 
-/// A box to paste a Rust-DOS game profile (`games/<id>.conf`) or
-/// configuration file into, which fills in the form around it: the
-/// fields with the ids `PastedConfig` has values for (`f-name`, `f-year`,
-/// `f-publisher`, `f-notes`, `f-key`, and `s-<section>-<key>` for the
-/// settings). The text itself is never sent.
+/// A box that takes a Rust-DOS game profile (`games/<id>.conf`) or
+/// configuration file, chosen as a file or pasted, and fills in the form
+/// around it: the fields with the ids `PastedConfig` has values for
+/// (`f-name`, `f-year`, `f-publisher`, `f-notes`, `f-key`, and
+/// `s-<section>-<key>` for the settings). The text itself is never sent:
+/// its controls have no `name`, so the form leaves them out. `hint` says
+/// what the form around it takes.
 #[component]
-pub fn PasteConfig() -> impl IntoView {
-    let text = RwSignal::new(String::new());
+pub fn PasteConfig(hint: &'static str) -> impl IntoView {
     let outcome = RwSignal::new(None::<(String, bool)>);
-    let fill = move |_| {
-        let pasted = crate::model::parse_config(&text.get_untracked());
-        outcome.set(Some(fill_form(&pasted)));
+    let file = NodeRef::<leptos::html::Input>::new();
+    // The text stays in the box alone: a signal bound to it would empty a
+    // box that was pasted into before the page finished loading.
+    let text = NodeRef::<leptos::html::Textarea>::new();
+    let fill = move || {
+        if let Some(area) = text.get_untracked() {
+            let pasted = crate::model::parse_config(&area.value());
+            outcome.set(Some(fill_form(&pasted)));
+        }
+    };
+    let on_file = move |_| {
+        if let Some(input) = file.get_untracked() {
+            read_file(&input, move |read| match read {
+                Ok(t) => {
+                    if let Some(area) = text.get_untracked() {
+                        area.set_value(&t);
+                    }
+                    fill();
+                }
+                Err(e) => outcome.set(Some((e, true))),
+            });
+        }
+    };
+    let choose = move |_| {
+        if let Some(input) = file.get_untracked() {
+            input.click();
+        }
     };
     view! {
-        <details class="paste-config">
-            <summary>"Paste your Rust-DOS game profile to fill in the form"</summary>
+        <fieldset class="paste-config">
+            <legend>"Have a Rust-DOS .conf? Let it fill in the form"</legend>
+            <p class="form-buttons">
+                <button type="button" class="btn" aria-describedby="f-paste-hint" on:click=choose>
+                    "Choose the .conf file"
+                </button>
+                <input type="file" hidden=true accept=".conf,.ini,.txt" aria-label="The .conf file" node_ref=file on:change=on_file />
+            </p>
             <div class="field wide">
-                <label for="f-paste">"Profile"</label>
+                <label for="f-paste">"Or paste all of it"</label>
                 <textarea
                     id="f-paste"
                     class="input"
-                    rows="8"
+                    rows="4"
                     spellcheck="false"
                     placeholder="[game]
 name=Commander Keen 4
-year=1991
-
 [emulator]
 cpu=486"
-                    on:input=move |ev| text.set(event_target_value(&ev))
+                    aria-describedby="f-paste-hint"
+                    node_ref=text
                 ></textarea>
-                <p class="hint">
-                    "The game's .conf from the games folder beside rust-dos.conf. Only the game's name, year, publisher, notes and UUID and the machine's settings are taken; drives, commands and paths stay with you. With the profile's UUID, this report replaces the one the profile sent before."
-                </p>
+                <p id="f-paste-hint" class="hint">{hint}</p>
             </div>
             <p class="form-buttons">
-                <button type="button" class="btn" on:click=fill>
+                <button type="button" class="btn" on:click=move |_| fill()>
                     "Fill in the form"
                 </button>
             </p>
-            {move || {
-                outcome
-                    .get()
-                    .map(|(text, problem)| {
-                        view! {
-                            <p class=if problem { "error" } else { "hint" } role="status">
-                                {text}
-                            </p>
-                        }
-                    })
-            }}
-        </details>
+            <div role="status">
+                {move || outcome.get().map(|(text, problem)| view! { <p class=if problem { "error" } else { "hint" }>{text}</p> })}
+            </div>
+        </fieldset>
     }
 }
 
+/// The largest file `read_file` takes. A configuration is a few KB; this
+/// keeps a disc image picked by mistake out of the text box.
+#[cfg(feature = "hydrate")]
+const MAX_CONFIG_BYTES: f64 = 1024.0 * 1024.0;
+
+/// Read the file chosen in `input` as text and hand it to `done`, or why
+/// it couldn't be read. Clears `input`, so choosing the same file again
+/// after editing it reads it again.
+#[cfg(feature = "hydrate")]
+fn read_file(input: &leptos::web_sys::HtmlInputElement, done: impl Fn(Result<String, String>) + 'static) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+
+    let Some(file) = input.files().and_then(|f| f.get(0)) else { return };
+    input.set_value("");
+    let name = file.name();
+    if file.size() > MAX_CONFIG_BYTES {
+        done(Err(format!("{name} is too large for a configuration file.")));
+        return;
+    }
+    let failed = format!("{name} couldn't be read.");
+    let Ok(reader) = web_sys::FileReader::new() else {
+        done(Err(failed));
+        return;
+    };
+    // `loadend` follows a read that failed too, whose result is null.
+    let on_end = {
+        let reader = reader.clone();
+        Closure::once_into_js(move || done(reader.result().ok().and_then(|r| r.as_string()).ok_or(failed)))
+    };
+    reader.set_onloadend(Some(on_end.unchecked_ref()));
+    // Fails only while the reader is busy, and this one is new.
+    let _ = reader.read_as_text(&file);
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn read_file<T>(_: &T, _: impl Fn(Result<String, String>) + 'static) {}
+
 /// Put `pasted` into the form's fields, the settings' all set again so
-/// the form has the profile's and no others. What it did, and whether
-/// something couldn't be taken.
+/// the form has the profile's and no others, and the key too. What it did,
+/// and whether something couldn't be taken.
 #[cfg(feature = "hydrate")]
 fn fill_form(pasted: &crate::model::PastedConfig) -> (String, bool) {
     use leptos::web_sys::{HtmlInputElement, HtmlOptionElement, HtmlSelectElement, HtmlTextAreaElement};
@@ -337,6 +395,9 @@ fn fill_form(pasted: &crate::model::PastedConfig) -> (String, bool) {
             set(&format!("s-{}-{}", d.section, d.key), "");
         }
     }
+    // The key is in a hidden field, so nobody would see or clear the one of
+    // a profile taken before this text.
+    set("f-key", "");
     let mut filled = Vec::new();
     let settings = pasted.settings.iter().filter(|(s, k, v)| set(&format!("s-{s}-{k}"), v)).count();
     if settings > 0 {

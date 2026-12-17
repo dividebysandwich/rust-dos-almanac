@@ -133,6 +133,10 @@ pub fn HomePage() -> impl IntoView {
                 <p class="muted">"Settings are what most players found best. A ★ means a moderator picked them."</p>
             </Window>
         </div>
+        // Only before a search, so it doesn't push what was searched for down.
+        <Show when=move || q().is_empty() && page() == 0 && platform() == PlatformFilter::All>
+            <ShareWindow />
+        </Show>
         <Window
             title=Signal::derive(move || {
                 let mut title = if q().is_empty() { "Recently updated".to_string() } else { format!("Search: {}", q()) };
@@ -174,6 +178,34 @@ pub fn HomePage() -> impl IntoView {
                 })}
             </Transition>
             </div>
+        </Window>
+    }
+}
+
+/// The three ways to send a game's settings to the almanac.
+#[component]
+fn ShareWindow() -> impl IntoView {
+    view! {
+        <Window title="Share your settings" class="prose">
+            <p>"Does a game run well for you? Send your settings, with no copying line by line:"</p>
+            <ul class="share" role="list">
+                <li>
+                    <b>"In Rust-DOS: "</b>
+                    "start the game, press Ctrl+F12 and choose Report settings to Almanac on the Emulator page."
+                </li>
+                <li>
+                    <b>"Here: "</b>
+                    "find the game above, choose Report how it runs and give it your .conf file. For a game that isn't here yet, start with "
+                    <A href="/new">"New game"</A>
+                    "."
+                </li>
+                <li>
+                    <b>"From a command line: "</b>
+                    <code>"rust-dos --game NAME report PROGRAM"</code>
+                    " sends a game profile's settings."
+                </li>
+            </ul>
+            <p class="muted">"Reports carry the machine's settings, the game's details, your rating and your notes. Rust-DOS adds its version and the program's file name, size and checksums. Your drives, paths and commands are never sent."</p>
         </Window>
     }
 }

@@ -29,7 +29,7 @@ pub fn NewGamePage() -> impl IntoView {
         <div class="row-form">
             <Dialog title="New game" class="form-dialog">
                 <ActionForm action=create attr:class="form">
-                    <PasteConfig />
+                    <PasteConfig hint="Use the game's .conf from the games folder beside rust-dos.conf. This form takes the game's name, year, publisher and UUID. The settings go in a report: once the game is added, use the same file there." />
                     <input type="hidden" id="f-key" name="key" value="" />
                     <fieldset>
                         <legend>"Game"</legend>

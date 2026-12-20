@@ -237,6 +237,7 @@ pub async fn submit_report(
         year: parse_year(&year)?,
         publisher: opt(&publisher),
         launch: None,
+        game_fixes: Vec::new(),
     };
     let r = reports::create(&state, &actor, input).await?.report;
     let v = r.version_id.map(|v| format!("?v={v}")).unwrap_or_default();

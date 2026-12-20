@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -57,7 +57,7 @@ impl SettingDef {
     /// Which of [`GROUPS`] the form shows it in.
     pub fn group(&self) -> &'static str {
         match (self.section, self.key) {
-            ("emulator", "win32" | "win32_version" | "win32_depth" | "win32_desktop" | "win32_locale") => "windows",
+            ("emulator", "win32" | "win32_version" | "win32_depth" | "win32_desktop" | "win32_locale" | "win32_shims") => "windows",
             ("emulator", _) => "machine",
             ("sound", _) => "sound",
             _ => "input",
@@ -289,6 +289,11 @@ pub static SETTINGS: &[SettingDef] = &[
     SettingDef { section: "emulator", key: "win32_depth", label: "Windows colour depth", domain: Domain::Choice(&["auto", "8", "16", "24", "32"], &[]) },
     SettingDef { section: "emulator", key: "win32_desktop", label: "Windows desktop size", domain: Domain::Choice(&["640x480", "800x600", "1024x768"], &[]) },
     SettingDef { section: "emulator", key: "win32_locale", label: "Windows locale", domain: Domain::Locale(WIN32_LOCALES) },
+    // The set of compatibility shims every program the built-in Windows
+    // runs gets: a few behaviours of Windows 3.1 or of Win32s, for a game
+    // that needs them and has no game fix that gives them
+    // (`rust-dos/src/win32/shims/`).
+    SettingDef { section: "emulator", key: "win32_shims", label: "Windows compatibility shims", domain: Domain::Choice(&["none", "win31", "win32s"], &[]) },
     SettingDef { section: "emulator", key: "fps_cap", label: "Frame rate cap", domain: Domain::FpsCap },
     SettingDef { section: "emulator", key: "voodoo", label: "3dfx Voodoo", domain: Domain::Bool },
     SettingDef { section: "emulator", key: "voodoo_model", label: "Voodoo model", domain: Domain::Choice(&["voodoo1", "voodoo2"], &[("voodoo", "voodoo1"), ("1", "voodoo1"), ("2", "voodoo2")]) },
@@ -516,7 +521,7 @@ pub fn warnings(settings: &[(String, String, String)]) -> Vec<String> {
     // Only `false` keeps the built-in Windows from running: `auto`, and no
     // `win32` line (whose default is `auto`), start it for a Windows program.
     if get("win32") == Some("false") {
-        for key in ["win32_version", "win32_depth", "win32_desktop", "win32_locale"] {
+        for key in ["win32_version", "win32_depth", "win32_desktop", "win32_locale", "win32_shims"] {
             if get(key).is_some() {
                 out.push(format!("{key} has no effect with win32=false"));
             }
@@ -664,6 +669,11 @@ mod tests {
         assert!(norm("emulator", "win32_locale", "th-TH").is_err());
         assert_eq!(find("emulator", "win32_desktop").unwrap().group(), "windows");
         assert_eq!(find("emulator", "win32_locale").unwrap().group(), "windows");
+        assert_eq!(norm("emulator", "win32_shims", "WIN31").unwrap(), "win31");
+        assert_eq!(norm("emulator", "win32_shims", "none").unwrap(), "none");
+        assert_eq!(norm("emulator", "win32_shims", "win32s").unwrap(), "win32s");
+        assert!(norm("emulator", "win32_shims", "win95").is_err());
+        assert_eq!(find("emulator", "win32_shims").unwrap().group(), "windows");
     }
 
     #[test]
@@ -692,7 +702,7 @@ mod tests {
                     ("machine", "svga_toadforce"), ("cpu", "pentium_ii"), ("core", "auto"), ("fpu", "exact"),
                     ("cycles", "auto"), ("memsize", "64"), ("ems", "true"), ("umb", "true"), ("dpmi", "true"),
                     ("dos_high", "true"), ("dos_version", "7.10"), ("win32", "auto"), ("win32_version", "98se"),
-                    ("win32_depth", "16"), ("win32_desktop", "800x600"), ("win32_locale", "en-US"), ("voodoo", "false"),
+                    ("win32_depth", "16"), ("win32_desktop", "800x600"), ("win32_locale", "en-US"), ("win32_shims", "none"), ("voodoo", "false"),
                     ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("composite", "auto"),
                     ("monochrome", "off"), ("hard_disk_speed", "fast"), ("floppy_disk_speed", "fast"), ("fps_cap", "auto"),
                     ("renderer", "auto"), ("cd_pregap", "zeros"), ("cd_speed", "max"),
@@ -713,7 +723,7 @@ mod tests {
             .map(|(section, keys)| (section.to_string(), keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
             .collect();
         let out = normalize_all(&input).unwrap();
-        assert_eq!(out.len(), 45, "Rust-DOS's KEYS has 45");
+        assert_eq!(out.len(), 46, "Rust-DOS's KEYS has 46");
         for (section, keys) in sent {
             for (key, value) in *keys {
                 assert!(out.iter().any(|(s, k, v)| s == section && k == key && v == value), "{section}.{key}={value}");
@@ -772,6 +782,7 @@ mod tests {
                 "zh-TW",
             ],
         ),
+        ("emulator", "win32_shims", &["none", "win31", "win32s", "NONE", "Win31", "WIN32S"]),
         ("emulator", "voodoo", BOOL),
         ("emulator", "voodoo_model", &["voodoo1", "voodoo", "1", "voodoo2", "2"]),
         ("emulator", "voodoo_memory", &["4", "4mb", "8", "8mb", "12", "12mb"]),
@@ -815,7 +826,7 @@ mod tests {
     /// taken here, so a report from any setup Rust-DOS runs is accepted.
     #[test]
     fn takes_every_value_rust_dos_takes() {
-        assert_eq!(RUST_DOS_TAKES.len(), 45, "Rust-DOS's KEYS has 45");
+        assert_eq!(RUST_DOS_TAKES.len(), 46, "Rust-DOS's KEYS has 46");
         assert_eq!(RUST_DOS_TAKES.len(), SETTINGS.len());
         for def in SETTINGS {
             assert!(RUST_DOS_TAKES.iter().any(|(s, k, _)| *s == def.section && *k == def.key), "{} isn't in RUST_DOS_TAKES", def.id());

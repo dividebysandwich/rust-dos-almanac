@@ -25,6 +25,9 @@ pub struct Model {
     /// `structured` or `custom` (`model::LaunchKind`).
     pub launch_kind: Option<String>,
     pub launch_notes: Option<String>,
+    /// The Rust-DOS game fixes that applied in the run it reports, by
+    /// name, sorted, joined with commas; None for none.
+    pub game_fixes: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

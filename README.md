@@ -60,7 +60,7 @@ Other commands: `migrate`, `set-password <user>`.
 
 | Method & path | Who | |
 |---|---|---|
-| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`, 10 `cd_speed`, 11 `win32=auto`) |
+| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`, 10 `cd_speed`, 11 `win32=auto`, 12 `win32_shims`) |
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
@@ -88,6 +88,11 @@ Other commands: `migrate`, `set-password <user>`.
 - `year`, `publisher`: fill in what the game lacks. A game added with
   `POST /games` and a `key` takes its adder's corrections from reports with
   the same key, until staff edit it.
+- `game_fixes`: the names of the Rust-DOS game fixes that applied in the
+  run (`["nfl-football-win31-ticks"]`), at most 32, each lower-case
+  letters, digits and dashes. Reports return them sorted, and the game's
+  page shows them with the report. They are information: a
+  recommendation never sets them.
 
 `POST /games` and `POST /games/{slug}/versions` take a `key` too (a
 `version` in `POST /games` takes the game's unless it has its own). With
@@ -168,8 +173,9 @@ Rust-DOS's default, starts the built-in Windows when DOS loads a Windows
 program; `true` always; `false` never; `on`, `yes` and `1` are taken as
 `true`, and `off`, `no` and `0` as `false`), `win32_version` (`95`, `98`,
 `98se`), `win32_depth` (`auto`, `8`, `16`, `24`, `32`), `win32_desktop`
-(`640x480`, `800x600`, `1024x768`) and `win32_locale` (the built-in Windows' system
-locales, such as `en-US` or `ru-RU`). Rust-DOS's `win32_dlls*` and
+(`640x480`, `800x600`, `1024x768`), `win32_locale` (the built-in Windows' system
+locales, such as `en-US` or `ru-RU`) and `win32_shims` (`none`, `win31`,
+`win32s`: the compatibility shims every program gets). Rust-DOS's `win32_dlls*` and
 `win32_trace`, and a profile's `[game] windows=` and `[install]`, are host
 or launch matters and are not accepted.
 

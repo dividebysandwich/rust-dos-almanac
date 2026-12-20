@@ -302,8 +302,9 @@ async fn windows_flow() {
     let (_, v) = c.call(Method::PATCH, &format!("/api/v1/versions/{keen_v}"), Some(json!({"platform": null})), Some(&token), "198.51.100.9", None).await;
     assert_eq!(v["platform"], Value::Null, "null clears it");
     let (_, schema) = c.get("/api/v1/schema").await;
-    assert_eq!(schema["version"], 11);
+    assert_eq!(schema["version"], 12);
     assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_depth" && s["group"] == "windows"));
+    assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_shims" && s["group"] == "windows"));
 }
 
 #[tokio::test]
@@ -781,4 +782,35 @@ async fn a_version_keeps_how_rust_dos_starts_it() {
                 .into()
         )
     );
+}
+
+#[tokio::test]
+async fn reports_name_their_game_fixes_and_take_win32_shims() {
+    let (c, _) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "NFL Football"}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let report = |fixes: Value| {
+        json!({
+            "game": "nfl-football", "rating": "green", "game_fixes": fixes,
+            "settings": {"emulator": {"win32_shims": "WIN31"}},
+        })
+    };
+    let fixes = json!(["nfl-football-win31-ticks", "nfl-football-coin-toss-flag", "nfl-football-win31-ticks"]);
+    let (s, r) = c.post("/api/v1/reports", report(fixes), "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["game_fixes"], json!(["nfl-football-coin-toss-flag", "nfl-football-win31-ticks"]), "sorted, once each");
+    assert_eq!(setting(&r, "win32_shims")["value"], "win31");
+    let (_, reports) = c.get("/api/v1/games/nfl-football/reports").await;
+    assert_eq!(reports[0]["game_fixes"], r["game_fixes"]);
+
+    let (s, r) = c.post("/api/v1/reports", report(json!([])), "203.0.113.3").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["game_fixes"], json!([]), "a report without fixes names none");
+    for bad in [json!(["NFL"]), json!([""]), json!(["a b"]), json!(["x".repeat(65)])] {
+        let (s, r) = c.post("/api/v1/reports", report(bad.clone()), "203.0.113.4").await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad} -> {r}");
+    }
+    let many: Vec<String> = (0..33).map(|n| format!("fix-{n}")).collect();
+    let (s, _) = c.post("/api/v1/reports", report(json!(many)), "203.0.113.5").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "at most 32 fixes");
 }

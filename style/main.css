@@ -428,6 +428,7 @@ pre.code {
 .notes { color: var(--cyan); white-space: pre-wrap; line-height: 1.25; }
 .notes::before { content: "\201C"; }
 .notes::after { content: "\201D"; }
+.game-fixes { color: var(--lgray); }
 .paste-config { grid-column: 1 / -1; margin-bottom: 1em; }
 .share { display: grid; gap: 0.5em; margin: 1em 0; }
 .source-link { color: var(--lmagenta); text-decoration: none; }

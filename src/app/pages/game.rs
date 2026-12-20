@@ -475,6 +475,14 @@ fn ReportCard(slug: String, report: ReportInfo) -> impl IntoView {
             </p>
             {report.description.clone().map(|d| view! { <p class="description">{d}</p> })}
             {report.notes.clone().map(|n| view! { <p class="notes">{n}</p> })}
+            {(!report.game_fixes.is_empty())
+                .then(|| {
+                    view! {
+                        <p class="game-fixes" title="Rust-DOS's fixes for this game's own bugs that applied in the run">
+                            "Game fixes: "{report.game_fixes.join(", ")}
+                        </p>
+                    }
+                })}
             <SettingChips settings=report.settings.clone() />
             {move || {
                 session

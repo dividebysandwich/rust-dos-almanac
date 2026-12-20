@@ -519,6 +519,10 @@ pub struct ReportInfo {
     /// The `[launch]` of the profile it was sent from. Only sent to staff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<LaunchInfo>,
+    /// The Rust-DOS game fixes that applied in the run it reports, by
+    /// name, sorted.
+    #[serde(default)]
+    pub game_fixes: Vec<String>,
 }
 
 /// What `POST /reports` answers: the report, and whether it replaced the
@@ -680,6 +684,11 @@ pub struct NewReport {
     /// with the report for staff to compare.
     #[serde(default)]
     pub launch: Option<LaunchInfo>,
+    /// The names of the Rust-DOS game fixes that applied in the run it
+    /// reports (`rust-dos/src/game_fixes.rs`), shown with it. Information
+    /// only: a recommendation never sets them.
+    #[serde(default)]
+    pub game_fixes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -726,6 +735,10 @@ pub struct ReportPatch {
     pub settings: Option<SettingsMap>,
     pub rust_dos_version: Option<Option<String>>,
     pub hidden: Option<bool>,
+    /// Replaces the names of the game fixes that applied
+    /// (`NewReport::game_fixes`); `[]` clears them.
+    #[serde(default)]
+    pub game_fixes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

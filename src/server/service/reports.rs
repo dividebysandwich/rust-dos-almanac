@@ -15,6 +15,38 @@ use std::collections::{HashMap, HashSet};
 
 const MAX_DESCRIPTION: usize = 4000;
 const MAX_NOTES: usize = 2000;
+/// At most this many game fixes in a report, each a name of at most
+/// `MAX_FIX_NAME` characters.
+const MAX_FIXES: usize = 32;
+const MAX_FIX_NAME: usize = 64;
+
+/// The game fixes a report names: Rust-DOS's fix names, lower-case
+/// letters, digits and dashes, sorted with duplicates dropped, joined
+/// with commas for the column; None for none.
+fn game_fixes(names: &[String]) -> Result<Option<String>> {
+    let mut out: Vec<&str> = Vec::new();
+    for name in names {
+        let name = name.trim();
+        let plain = name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if name.is_empty() || name.len() > MAX_FIX_NAME || !plain {
+            return Err(Error::invalid(format!(
+                "a game fix's name is 1 to {MAX_FIX_NAME} lower-case letters, digits and dashes"
+            )));
+        }
+        out.push(name);
+    }
+    out.sort_unstable();
+    out.dedup();
+    if out.len() > MAX_FIXES {
+        return Err(Error::invalid(format!("a report names at most {MAX_FIXES} game fixes")));
+    }
+    Ok((!out.is_empty()).then(|| out.join(",")))
+}
+
+/// The game fixes stored as `game_fixes` writes them.
+fn fix_names(column: Option<&str>) -> Vec<String> {
+    column.map(|c| c.split(',').map(str::to_string).collect()).unwrap_or_default()
+}
 
 /// A player's notes: plain text, lines kept.
 fn notes(n: Option<&str>) -> Result<Option<String>> {
@@ -122,6 +154,7 @@ pub async fn infos(db: &DatabaseConnection, actor: &Actor, reports: Vec<report::
             s.sort_by_key(|x| settings_schema::order(&x.section, &x.key));
             Some(ReportInfo {
                 launch: if actor.is_staff() { r.launch() } else { None },
+                game_fixes: fix_names(r.game_fixes.as_deref()),
                 id: r.id.into(),
                 game_id: r.game_id.into(),
                 version_id: r.version_id.map(i64::from),
@@ -190,6 +223,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
     let year = games::year(input.year)?;
     let publisher = games::opt_text("publisher", input.publisher.as_deref(), 200)?;
     let launch = report_launch(input.launch.as_ref())?;
+    let fixes = game_fixes(&input.game_fixes)?;
     let before = match &owner_key {
         Some(k) => {
             report::Entity::find()
@@ -218,6 +252,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
             }
             m.notes = Set(notes);
             m.rust_dos_version = Set(rdv);
+            m.game_fixes = Set(fixes);
             m.source_hash = Set(actor.source.clone());
             m.updated_at = Set(t);
             set_launch(&mut m, launch.as_ref());
@@ -236,6 +271,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
                 description: Set(description),
                 notes: Set(notes),
                 rust_dos_version: Set(rdv),
+                game_fixes: Set(fixes),
                 user_id: Set(actor.user_id()),
                 source_hash: Set(actor.source.clone()),
                 owner_key: Set(owner_key.clone()),
@@ -291,6 +327,10 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
     if let Some(v) = &patch.rust_dos_version {
         m.rust_dos_version = Set(rust_dos_version(v.as_deref())?);
         changes.push("rust-dos version");
+    }
+    if let Some(f) = &patch.game_fixes {
+        m.game_fixes = Set(game_fixes(f)?);
+        changes.push("game fixes");
     }
     if let Some(h) = patch.hidden {
         m.hidden = Set(h);

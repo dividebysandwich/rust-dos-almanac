@@ -856,3 +856,61 @@ async fn windows_settings_go_by_their_new_names_and_older_rust_dos_gets_the_old_
     let (_, config) = c.get(&uri).await;
     assert_eq!(config["ini"], "[emulator]\nbuiltin_windows=true\n");
 }
+
+#[tokio::test]
+async fn reports_name_their_game_fixes() {
+    let (c, state) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "NFL Football"}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let report = |fixes: Value| {
+        json!({
+            "game": "nfl-football", "rating": "green", "game_fixes": fixes,
+            "settings": {"emulator": {"memsize": "16"}},
+        })
+    };
+    let fixes = json!(["nfl-football-win31-ticks", "nfl-football-coin-toss-flag", "nfl-football-win31-ticks"]);
+    let (s, r) = c.post("/api/v1/reports", report(fixes), "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["game_fixes"], json!(["nfl-football-coin-toss-flag", "nfl-football-win31-ticks"]), "sorted, once each");
+    let (_, reports) = c.get("/api/v1/games/nfl-football/reports").await;
+    assert_eq!(reports[0]["game_fixes"], r["game_fixes"]);
+
+    let (s, r) = c.post("/api/v1/reports", report(json!([])), "203.0.113.3").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["game_fixes"], json!([]), "a report without fixes names none");
+    for bad in [json!(["NFL"]), json!([""]), json!(["a b"]), json!(["x".repeat(65)])] {
+        let (s, r) = c.post("/api/v1/reports", report(bad.clone()), "203.0.113.4").await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad} -> {r}");
+    }
+    let many: Vec<String> = (0..33).map(|n| format!("fix-{n}")).collect();
+    let (s, _) = c.post("/api/v1/reports", report(json!(many)), "203.0.113.5").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "at most 32 fixes");
+
+    // A report its key replaces takes the new list, an empty one too.
+    let key = "0f3e5a1c-7b2d-4e8f-9a6b-1c2d3e4f5a6b";
+    let keyed = |fixes: Value| {
+        json!({"game": "nfl-football", "rating": "green", "key": key, "game_fixes": fixes})
+    };
+    let (_, first) = c.post("/api/v1/reports", keyed(json!(["nfl-football-win31-ticks"])), "203.0.113.6").await;
+    assert_eq!(first["replaced"], false, "{first}");
+    let (_, second) = c.post("/api/v1/reports", keyed(json!(["nfl-football-coin-toss-flag"])), "203.0.113.7").await;
+    assert_eq!((second["replaced"].clone(), second["id"].clone()), (json!(true), first["id"].clone()));
+    assert_eq!(second["game_fixes"], json!(["nfl-football-coin-toss-flag"]));
+    let (_, third) = c.post("/api/v1/reports", keyed(json!([])), "203.0.113.8").await;
+    assert_eq!((third["replaced"].clone(), third["game_fixes"].clone()), (json!(true), json!([])));
+
+    // Staff replace a report's list, or clear it; an edit without it keeps it.
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/reports/{}", first["id"]);
+    let patch = |body: Value| c.call(Method::PATCH, &uri, Some(body), Some(&token), "198.51.100.9", None);
+    let (s, r) = patch(json!({"game_fixes": ["b-fix", "a-fix"]})).await;
+    assert_eq!((s, r["game_fixes"].clone()), (StatusCode::OK, json!(["a-fix", "b-fix"])), "{r}");
+    let (_, r) = patch(json!({"notes": "Runs well."})).await;
+    assert_eq!(r["game_fixes"], json!(["a-fix", "b-fix"]), "kept");
+    let (s, _) = patch(json!({"game_fixes": ["Not A Fix"]})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, r) = patch(json!({"game_fixes": []})).await;
+    assert_eq!(r["game_fixes"], json!([]), "cleared");
+}

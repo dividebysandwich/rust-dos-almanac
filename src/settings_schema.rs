@@ -57,7 +57,7 @@ impl SettingDef {
     /// Which of [`GROUPS`] the form shows it in.
     pub fn group(&self) -> &'static str {
         match (self.section, self.key) {
-            ("emulator", "builtin_windows" | "windows_version" | "windows_color_depth" | "windows_resolution" | "windows_locale") => "windows",
+            ("emulator", "builtin_windows" | "windows_version" | "windows_color_depth" | "windows_resolution" | "windows_locale" | "windows_shims") => "windows",
             ("emulator", _) => "machine",
             ("sound", _) => "sound",
             _ => "input",
@@ -1083,7 +1083,11 @@ mod tests {
         for d in SETTINGS {
             assert!(GROUPS.iter().any(|(id, _)| *id == d.group()), "{}", d.id());
         }
-        assert_eq!(find("emulator", "windows_color_depth").unwrap().group(), "windows");
+        // Every setting of the built-in Windows shows with the others.
+        for d in SETTINGS.iter().filter(|d| d.key == "builtin_windows" || d.key.starts_with("windows_")) {
+            assert_eq!(d.group(), "windows", "{}", d.id());
+        }
+        assert_eq!(find("emulator", "windows_shims").unwrap().group(), "windows");
         assert_eq!(find("emulator", "cpu").unwrap().group(), "machine");
         assert_eq!(find("joystick", "joysticktype").unwrap().group(), "input");
     }

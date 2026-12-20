@@ -83,3 +83,7 @@ env = "DEV"
 [[test]]
 name = "api"
 required-features = ["ssr"]
+
+[[test]]
+name = "migrations"
+required-features = ["ssr"]

@@ -262,7 +262,7 @@ fn VersionFiles(slug: String, version: VersionInfo) -> impl IntoView {
     let v = version.clone();
     view! {
         <Window title=format!("Files: {}", version.label) class="files-win">
-            {version.platform.map(|p| view! { <p class="platform-line">{format!("Platform: {}", p.label())}{p.is_windows().then_some(" · runs on Rust-DOS's built-in Windows (win32=true)")}</p> })}
+            {version.platform.map(|p| view! { <p class="platform-line">{format!("Platform: {}", p.label())}{p.is_windows().then_some(" · runs on Rust-DOS's built-in Windows (builtin_windows=true)")}</p> })}
             {if version.files.is_empty() {
                 view! { <p class="muted">"No files listed for this version."</p> }.into_any()
             } else {

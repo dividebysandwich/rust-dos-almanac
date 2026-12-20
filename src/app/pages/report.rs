@@ -23,7 +23,7 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
         let existing = existing.clone();
         move |d: &SettingDef| match &existing {
             Some(r) => r.settings.iter().find(|s| s.section == d.section && s.key == d.key).map(|s| s.value.clone()).unwrap_or_default(),
-            None if windows && d.section == "emulator" && d.key == "win32" => "true".to_string(),
+            None if windows && d.section == "emulator" && d.key == "builtin_windows" => "true".to_string(),
             None => String::new(),
         }
     };

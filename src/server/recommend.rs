@@ -9,7 +9,8 @@
 use super::entities::{blessing, game, game_version, report, report_setting, user};
 use super::error::Result;
 use crate::model::{
-    LaunchInfo, Platform, Rating, RatingSummary, Recommendation, RecommendationSource, RecommendedSetting, ReportNote, Scope,
+    LaunchInfo, Platform, Rating, RatingSummary, Recommendation, RecommendationSource, RecommendedSetting, ReportInfo, ReportNote,
+    Scope,
 };
 use crate::settings_schema;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
@@ -122,7 +123,14 @@ async fn votes_for(db: &DatabaseConnection, reports: &[report::Model]) -> Result
 /// The settings as a config fragment, then the launch's section or notes
 /// (`LaunchInfo::to_ini`) after a blank line.
 fn ini_of(settings: &[RecommendedSetting], launch: Option<&LaunchInfo>) -> String {
-    let mut ini = settings_schema::to_ini(settings.iter().map(|s| (s.section.as_str(), s.key.as_str(), s.value.as_str())));
+    ini_for(settings, launch, false)
+}
+
+/// [`ini_of`], with the old names of `settings_schema::WINDOWS_OLD_NAMES`
+/// when `old_names`.
+fn ini_for(settings: &[RecommendedSetting], launch: Option<&LaunchInfo>, old_names: bool) -> String {
+    let settings = settings.iter().map(|s| (s.section.as_str(), s.key.as_str(), s.value.as_str()));
+    let mut ini = settings_schema::to_ini_for(settings, old_names);
     let launch = launch.map(LaunchInfo::to_ini).unwrap_or_default();
     if !launch.is_empty() {
         if !ini.is_empty() && !ini.ends_with("\n\n") {
@@ -131,6 +139,23 @@ fn ini_of(settings: &[RecommendedSetting], launch: Option<&LaunchInfo>) -> Strin
         ini.push_str(&launch);
     }
     ini
+}
+
+/// `rec` as a Rust-DOS before 1.11.0 reads it
+/// (`settings_schema::wants_old_names`): its settings and its `ini` under
+/// the old names of `settings_schema::WINDOWS_OLD_NAMES`, in the same order.
+pub fn for_old_client(rec: &mut Recommendation) {
+    rec.ini = ini_for(&rec.settings, rec.launch.as_ref(), true);
+    for s in &mut rec.settings {
+        s.key = settings_schema::for_client(&s.section, &s.key, true).to_string();
+    }
+}
+
+/// `report`'s settings under the names a Rust-DOS before 1.11.0 reads.
+pub fn report_for_old_client(report: &mut ReportInfo) {
+    for s in &mut report.settings {
+        s.key = settings_schema::for_client(&s.section, &s.key, true).to_string();
+    }
 }
 
 /// How Rust-DOS starts the game, and the version that says so: the
@@ -156,15 +181,16 @@ pub fn launch_for(
 }
 
 /// A Windows program needs Rust-DOS's built-in Windows: without
-/// `win32=true` its DOS stub runs and says it needs Windows. When `windows`
-/// and nothing chose `win32` either way, it is added, marked implied.
+/// `builtin_windows=true` its DOS stub runs and says it needs Windows. When
+/// `windows` and nothing chose `builtin_windows` either way, it is added,
+/// marked implied.
 pub fn imply_platform(settings: &mut Vec<RecommendedSetting>, windows: bool) {
-    if !windows || settings.iter().any(|s| s.section == "emulator" && s.key == "win32") {
+    if !windows || settings.iter().any(|s| s.section == "emulator" && s.key == "builtin_windows") {
         return;
     }
     settings.push(RecommendedSetting {
         section: "emulator".into(),
-        key: "win32".into(),
+        key: "builtin_windows".into(),
         value: "true".into(),
         agree: None,
         voters: None,
@@ -367,11 +393,11 @@ mod tests {
     }
 
     #[test]
-    fn windows_versions_get_win32_implied() {
+    fn windows_versions_get_builtin_windows_implied() {
         let mut r = consensus(&[vote(Rating::Green, 1, &[("emulator", "cpu", "pentium_ii"), ("sound", "sbtype", "sb16")])]);
         imply_platform(&mut r, true);
-        assert_eq!(r.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["cpu", "win32", "sbtype"]);
-        let w = value_of(&r, "win32");
+        assert_eq!(r.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["cpu", "builtin_windows", "sbtype"]);
+        let w = value_of(&r, "builtin_windows");
         assert_eq!((w.value.as_str(), w.implied, w.agree), ("true", true, None));
 
         let mut none = Vec::new();
@@ -380,11 +406,11 @@ mod tests {
     }
 
     #[test]
-    fn reported_win32_wins_over_the_platform() {
-        let mut r = consensus(&[vote(Rating::Green, 1, &[("emulator", "win32", "false")])]);
+    fn reported_builtin_windows_wins_over_the_platform() {
+        let mut r = consensus(&[vote(Rating::Green, 1, &[("emulator", "builtin_windows", "false")])]);
         imply_platform(&mut r, true);
         assert_eq!(r.len(), 1);
-        assert_eq!((value_of(&r, "win32").value.as_str(), value_of(&r, "win32").implied), ("false", false));
+        assert_eq!((value_of(&r, "builtin_windows").value.as_str(), value_of(&r, "builtin_windows").implied), ("false", false));
     }
 
     #[test]

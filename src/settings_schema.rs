@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -57,7 +57,7 @@ impl SettingDef {
     /// Which of [`GROUPS`] the form shows it in.
     pub fn group(&self) -> &'static str {
         match (self.section, self.key) {
-            ("emulator", "win32" | "win32_version" | "win32_depth" | "win32_desktop" | "win32_locale") => "windows",
+            ("emulator", "builtin_windows" | "windows_version" | "windows_color_depth" | "windows_resolution" | "windows_locale" | "windows_shims") => "windows",
             ("emulator", _) => "machine",
             ("sound", _) => "sound",
             _ => "input",
@@ -192,10 +192,15 @@ const WIN32_LOCALES: &[&str] = &[
     "fi-FI", "fr-FR", "it-IT", "nb-NO", "nl-NL", "pt-BR", "pt-PT", "sv-SE", "ja-JP", "zh-CN", "ko-KR", "zh-TW",
 ];
 
-/// When the built-in Windows runs Windows programs (`win32`): on demand,
+/// When the built-in Windows runs Windows programs (`builtin_windows`): on demand,
 /// when DOS loads one (`auto`, Rust-DOS's default since rust-dos#3299),
 /// always (`true`) or never (`false`).
 const WIN32_MODES: &[&str] = &["auto", "true", "false"];
+
+/// The sets of shims the built-in Windows can apply for programs made
+/// for an older Windows (`windows_shims`, `SETS` in
+/// `rust-dos/src/win32/shims/mod.rs`), none by default.
+const WINDOWS_SHIMS: &[&str] = &["none", "win31", "win32s"];
 
 /// The other spellings of a yes or no that Rust-DOS's `parse_bool` takes,
 /// for a choice whose values include `true` and `false`.
@@ -284,11 +289,12 @@ pub static SETTINGS: &[SettingDef] = &[
     SettingDef { section: "emulator", key: "dpmi", label: "DPMI", domain: Domain::Bool },
     SettingDef { section: "emulator", key: "dos_high", label: "DOS=HIGH", domain: Domain::Bool },
     SettingDef { section: "emulator", key: "dos_version", label: "DOS version", domain: Domain::DosVersion },
-    SettingDef { section: "emulator", key: "win32", label: "Built-in Windows", domain: Domain::Choice(WIN32_MODES, BOOL_ALIASES) },
-    SettingDef { section: "emulator", key: "win32_version", label: "Windows version", domain: Domain::Choice(&["95", "98", "98se"], &[]) },
-    SettingDef { section: "emulator", key: "win32_depth", label: "Windows colour depth", domain: Domain::Choice(&["auto", "8", "16", "24", "32"], &[]) },
-    SettingDef { section: "emulator", key: "win32_desktop", label: "Windows desktop size", domain: Domain::Choice(&["640x480", "800x600", "1024x768"], &[]) },
-    SettingDef { section: "emulator", key: "win32_locale", label: "Windows locale", domain: Domain::Locale(WIN32_LOCALES) },
+    SettingDef { section: "emulator", key: "builtin_windows", label: "Built-in Windows", domain: Domain::Choice(WIN32_MODES, BOOL_ALIASES) },
+    SettingDef { section: "emulator", key: "windows_version", label: "Windows version", domain: Domain::Choice(&["95", "98", "98se"], &[]) },
+    SettingDef { section: "emulator", key: "windows_color_depth", label: "Windows colour depth", domain: Domain::Choice(&["auto", "8", "16", "24", "32"], &[]) },
+    SettingDef { section: "emulator", key: "windows_resolution", label: "Windows resolution", domain: Domain::Choice(&["640x480", "800x600", "1024x768"], &[]) },
+    SettingDef { section: "emulator", key: "windows_locale", label: "Windows locale", domain: Domain::Locale(WIN32_LOCALES) },
+    SettingDef { section: "emulator", key: "windows_shims", label: "Windows shims", domain: Domain::Choice(WINDOWS_SHIMS, &[]) },
     SettingDef { section: "emulator", key: "fps_cap", label: "Frame rate cap", domain: Domain::FpsCap },
     SettingDef { section: "emulator", key: "voodoo", label: "3dfx Voodoo", domain: Domain::Bool },
     SettingDef { section: "emulator", key: "voodoo_model", label: "Voodoo model", domain: Domain::Choice(&["voodoo1", "voodoo2"], &[("voodoo", "voodoo1"), ("1", "voodoo1"), ("2", "voodoo2")]) },
@@ -388,7 +394,56 @@ pub const OLD_NAMES: &[(&str, &str, &str)] = &[
     ("emulator", "voodoo_fps_cap", "fps_cap"),
     ("emulator", "voodoo_renderer", "renderer"),
     ("emulator", "toadforce_renderer", "renderer"),
+    ("emulator", "win32", "builtin_windows"),
+    ("emulator", "win32_version", "windows_version"),
+    ("emulator", "win32_depth", "windows_color_depth"),
+    ("emulator", "win32_desktop", "windows_resolution"),
+    ("emulator", "win32_locale", "windows_locale"),
+    ("emulator", "win32_shims", "windows_shims"),
 ];
+
+/// The settings of `[emulator]` that Rust-DOS 1.11.0 renamed, as (old
+/// key, current key): `win32` read as if the settings were only for
+/// 32-bit programs. Each is in [`OLD_NAMES`] too. A Rust-DOS before
+/// 1.11.0 reads only the old names, and gets them from the almanac
+/// ([`for_client`]).
+pub const WINDOWS_OLD_NAMES: [(&str, &str); 6] = [
+    ("win32", "builtin_windows"),
+    ("win32_version", "windows_version"),
+    ("win32_depth", "windows_color_depth"),
+    ("win32_desktop", "windows_resolution"),
+    ("win32_locale", "windows_locale"),
+    ("win32_shims", "windows_shims"),
+];
+
+/// The first Rust-DOS that reads the settings of [`WINDOWS_OLD_NAMES`]
+/// under their current names.
+pub const WINDOWS_RENAME_VERSION: (u32, u32, u32) = (1, 11, 0);
+
+/// Whether the client whose `User-Agent` is `user_agent` reads only the
+/// old names of [`WINDOWS_OLD_NAMES`]: a Rust-DOS before
+/// [`WINDOWS_RENAME_VERSION`], which sends `rust-dos/x.y.z`. Browsers and
+/// other clients get the current names.
+pub fn wants_old_names(user_agent: Option<&str>) -> bool {
+    let Some(version) = user_agent.and_then(|ua| ua.trim().strip_prefix("rust-dos/")) else { return false };
+    // `1.10.2`, maybe followed by a pre-release or build part, or by more
+    // words after a space.
+    let version = version.split(|c: char| c.is_whitespace() || c == '-' || c == '+').next().unwrap_or("");
+    let mut parts = version.split('.').map(|p| p.parse::<u32>());
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => (major, minor, patch) < WINDOWS_RENAME_VERSION,
+        _ => false,
+    }
+}
+
+/// The name a client reads the setting `key` of `section` under: the old
+/// one of [`WINDOWS_OLD_NAMES`] when `old_names`, else `key`.
+pub fn for_client<'a>(section: &str, key: &'a str, old_names: bool) -> &'a str {
+    if !old_names || section != "emulator" {
+        return key;
+    }
+    WINDOWS_OLD_NAMES.iter().find(|(_, new)| *new == key).map_or(key, |(old, _)| old)
+}
 
 /// The two settings `renderer` of `[emulator]` replaced (rust-dos#2081),
 /// one for each card, with the values each took: what draws a 3dfx card
@@ -514,16 +569,16 @@ pub fn warnings(settings: &[(String, String, String)]) -> Vec<String> {
         }
     }
     // Only `false` keeps the built-in Windows from running: `auto`, and no
-    // `win32` line (whose default is `auto`), start it for a Windows program.
-    if get("win32") == Some("false") {
-        for key in ["win32_version", "win32_depth", "win32_desktop", "win32_locale"] {
+    // `builtin_windows` line (whose default is `auto`), start it for a Windows program.
+    if get("builtin_windows") == Some("false") {
+        for key in ["windows_version", "windows_color_depth", "windows_resolution", "windows_locale", "windows_shims"] {
             if get(key).is_some() {
-                out.push(format!("{key} has no effect with win32=false"));
+                out.push(format!("{key} has no effect with builtin_windows=false"));
             }
         }
     }
     // With `auto` the settings don't say whether a Windows program ran.
-    if get("win32") == Some("true") && matches!(get("cpu"), Some("386" | "486")) {
+    if get("builtin_windows") == Some("true") && matches!(get("cpu"), Some("386" | "486")) {
         out.push("many Windows 9x games need a Pentium or better (RDTSC, MMX)".into());
     }
     out
@@ -531,6 +586,13 @@ pub fn warnings(settings: &[(String, String, String)]) -> Vec<String> {
 
 /// An INI fragment Rust-DOS's config parser reads as-is.
 pub fn to_ini<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -> String {
+    to_ini_for(settings, false)
+}
+
+/// [`to_ini`] for a client that reads the old names of
+/// [`WINDOWS_OLD_NAMES`] when `old_names` ([`for_client`]), in the same
+/// order.
+pub fn to_ini_for<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>, old_names: bool) -> String {
     type Section<'s> = (&'s str, Vec<(&'s str, &'s str)>);
     let mut by_section: BTreeMap<usize, Section> = BTreeMap::new();
     for (section, key, value) in settings {
@@ -545,7 +607,7 @@ pub fn to_ini<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str, &'a str)
         }
         out.push_str(&format!("[{section}]\n"));
         for (k, v) in keys {
-            out.push_str(&format!("{k}={v}\n"));
+            out.push_str(&format!("{}={v}\n", for_client(section, k, old_names)));
         }
     }
     out
@@ -609,12 +671,12 @@ mod tests {
     }
 
     #[test]
-    fn win32_depth_takes_auto_8_16_24_or_32() {
-        assert_eq!(norm("emulator", "win32_depth", "AUTO").unwrap(), "auto");
-        assert_eq!(norm("emulator", "win32_depth", "8").unwrap(), "8");
-        assert_eq!(norm("emulator", "win32_depth", "24").unwrap(), "24");
-        assert_eq!(norm("emulator", "win32_depth", "32").unwrap(), "32");
-        assert!(norm("emulator", "win32_depth", "15").is_err());
+    fn windows_color_depth_takes_auto_8_16_24_or_32() {
+        assert_eq!(norm("emulator", "windows_color_depth", "AUTO").unwrap(), "auto");
+        assert_eq!(norm("emulator", "windows_color_depth", "8").unwrap(), "8");
+        assert_eq!(norm("emulator", "windows_color_depth", "24").unwrap(), "24");
+        assert_eq!(norm("emulator", "windows_color_depth", "32").unwrap(), "32");
+        assert!(norm("emulator", "windows_color_depth", "15").is_err());
     }
 
     #[test]
@@ -655,15 +717,15 @@ mod tests {
 
     #[test]
     fn windows_desktop_and_locale() {
-        assert_eq!(norm("emulator", "win32_desktop", "1024X768").unwrap(), "1024x768");
-        assert!(norm("emulator", "win32_desktop", "1280x1024").is_err());
-        assert_eq!(norm("emulator", "win32_locale", "ru_ru").unwrap(), "ru-RU");
-        assert_eq!(norm("emulator", "win32_locale", "SR-LATN-YU").unwrap(), "sr-Latn-YU");
-        assert_eq!(norm("emulator", "win32_locale", "JA_jp").unwrap(), "ja-JP");
-        assert_eq!(norm("emulator", "win32_locale", "zh-tw").unwrap(), "zh-TW");
-        assert!(norm("emulator", "win32_locale", "th-TH").is_err());
-        assert_eq!(find("emulator", "win32_desktop").unwrap().group(), "windows");
-        assert_eq!(find("emulator", "win32_locale").unwrap().group(), "windows");
+        assert_eq!(norm("emulator", "windows_resolution", "1024X768").unwrap(), "1024x768");
+        assert!(norm("emulator", "windows_resolution", "1280x1024").is_err());
+        assert_eq!(norm("emulator", "windows_locale", "ru_ru").unwrap(), "ru-RU");
+        assert_eq!(norm("emulator", "windows_locale", "SR-LATN-YU").unwrap(), "sr-Latn-YU");
+        assert_eq!(norm("emulator", "windows_locale", "JA_jp").unwrap(), "ja-JP");
+        assert_eq!(norm("emulator", "windows_locale", "zh-tw").unwrap(), "zh-TW");
+        assert!(norm("emulator", "windows_locale", "th-TH").is_err());
+        assert_eq!(find("emulator", "windows_resolution").unwrap().group(), "windows");
+        assert_eq!(find("emulator", "windows_locale").unwrap().group(), "windows");
     }
 
     #[test]
@@ -691,8 +753,9 @@ mod tests {
                 &[
                     ("machine", "svga_toadforce"), ("cpu", "pentium_ii"), ("core", "auto"), ("fpu", "exact"),
                     ("cycles", "auto"), ("memsize", "64"), ("ems", "true"), ("umb", "true"), ("dpmi", "true"),
-                    ("dos_high", "true"), ("dos_version", "7.10"), ("win32", "auto"), ("win32_version", "98se"),
-                    ("win32_depth", "16"), ("win32_desktop", "800x600"), ("win32_locale", "en-US"), ("voodoo", "false"),
+                    ("dos_high", "true"), ("dos_version", "7.10"), ("builtin_windows", "auto"), ("windows_version", "98se"),
+                    ("windows_color_depth", "16"), ("windows_resolution", "800x600"), ("windows_locale", "en-US"), ("windows_shims", "none"),
+                    ("voodoo", "false"),
                     ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("composite", "auto"),
                     ("monochrome", "off"), ("hard_disk_speed", "fast"), ("floppy_disk_speed", "fast"), ("fps_cap", "auto"),
                     ("renderer", "auto"), ("cd_pregap", "zeros"), ("cd_speed", "max"),
@@ -713,12 +776,78 @@ mod tests {
             .map(|(section, keys)| (section.to_string(), keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
             .collect();
         let out = normalize_all(&input).unwrap();
-        assert_eq!(out.len(), 45, "Rust-DOS's KEYS has 45");
+        assert_eq!(out.len(), 46, "Rust-DOS's KEYS has 46");
         for (section, keys) in sent {
             for (key, value) in *keys {
                 assert!(out.iter().any(|(s, k, v)| s == section && k == key && v == value), "{section}.{key}={value}");
             }
         }
+    }
+
+    /// What a Rust-DOS before 1.11.0 sends: the Windows settings under
+    /// their old names, which are stored under the current ones.
+    #[test]
+    fn an_older_rust_dos_report_takes_the_current_names() {
+        let input: BTreeMap<String, BTreeMap<String, String>> = [(
+            "emulator".to_string(),
+            [("win32", "true"), ("win32_version", "98SE"), ("win32_depth", "16"), ("win32_desktop", "800x600"), ("win32_locale", "de_de"), ("win32_shims", "Win31")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        )]
+        .into();
+        let out = normalize_all(&input).unwrap();
+        let got: Vec<String> = out.iter().map(|(s, k, v)| format!("{s}.{k}={v}")).collect();
+        assert_eq!(
+            got,
+            [
+                "emulator.builtin_windows=true",
+                "emulator.windows_version=98se",
+                "emulator.windows_color_depth=16",
+                "emulator.windows_resolution=800x600",
+                "emulator.windows_locale=de-DE",
+                "emulator.windows_shims=win31",
+            ]
+        );
+    }
+
+    /// Given under both names, the current one wins, whichever came first.
+    #[test]
+    fn the_current_windows_name_wins_over_the_old_one() {
+        let both = |pairs: &[(&str, &str)]| {
+            let input: BTreeMap<String, BTreeMap<String, String>> =
+                [("emulator".to_string(), pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())].into();
+            normalize_all(&input).unwrap()
+        };
+        let one = |k: &str, v: &str| vec![("emulator".to_string(), k.to_string(), v.to_string())];
+        assert_eq!(both(&[("win32_version", "95"), ("windows_version", "98se")]), one("windows_version", "98se"));
+        assert_eq!(both(&[("windows_version", "98se"), ("win32_version", "95")]), one("windows_version", "98se"));
+        assert_eq!(both(&[("win32", "false"), ("builtin_windows", "true")]), one("builtin_windows", "true"));
+    }
+
+    #[test]
+    fn every_windows_old_name_is_an_old_name_of_a_setting() {
+        for (old, new) in WINDOWS_OLD_NAMES {
+            assert!(OLD_NAMES.contains(&("emulator", old, new)), "{old}");
+            assert_eq!(find("emulator", old).unwrap().key, new);
+            assert!(SETTINGS.iter().all(|d| d.key != old), "{old} is still a setting");
+        }
+    }
+
+    #[test]
+    fn rust_dos_before_1_11_gets_the_old_names() {
+        for ua in ["rust-dos/1.10.2", "rust-dos/1.9.0", "rust-dos/0.99.0", "rust-dos/1.10.99-dev", " rust-dos/1.10.0 "] {
+            assert!(wants_old_names(Some(ua)), "{ua}");
+        }
+        for ua in ["rust-dos/1.11.0", "rust-dos/1.11.0-rc1", "rust-dos/2.0.0", "rust-dos/1.12.3 (libretro)", "Mozilla/5.0", "rust-dos/x", "rust-dos/1.10", ""] {
+            assert!(!wants_old_names(Some(ua)), "{ua}");
+        }
+        assert!(!wants_old_names(None));
+        assert_eq!(for_client("emulator", "windows_resolution", true), "win32_desktop");
+        assert_eq!(for_client("emulator", "builtin_windows", true), "win32");
+        assert_eq!(for_client("emulator", "windows_resolution", false), "windows_resolution");
+        assert_eq!(for_client("emulator", "cpu", true), "cpu");
+        assert_eq!(for_client("sound", "builtin_windows", true), "builtin_windows");
     }
 
     /// What Rust-DOS's configuration parser takes for each of its almanac
@@ -758,13 +887,13 @@ mod tests {
         ("emulator", "dpmi", BOOL),
         ("emulator", "dos_high", BOOL),
         ("emulator", "dos_version", &["2", "5", "5.0", "6.22", "7.1", "7.10", "9.99"]),
-        ("emulator", "win32", &["auto", "AUTO", "Auto", "true", "on", "yes", "1", "false", "off", "no", "0", "TRUE", "Off"]),
-        ("emulator", "win32_version", &["95", "98", "98se"]),
-        ("emulator", "win32_depth", &["auto", "8", "16", "24", "32"]),
-        ("emulator", "win32_desktop", &["640x480", "800x600", "1024x768"]),
+        ("emulator", "builtin_windows", &["auto", "AUTO", "Auto", "true", "on", "yes", "1", "false", "off", "no", "0", "TRUE", "Off"]),
+        ("emulator", "windows_version", &["95", "98", "98se"]),
+        ("emulator", "windows_color_depth", &["auto", "8", "16", "24", "32"]),
+        ("emulator", "windows_resolution", &["640x480", "800x600", "1024x768"]),
         (
             "emulator",
-            "win32_locale",
+            "windows_locale",
             &[
                 "en-US", "ru-RU", "pl-PL", "cs-CZ", "hu-HU", "el-GR", "tr-TR", "lt-LT", "lv-LV", "et-EE", "be-BY", "bg-BG",
                 "sr-Cyrl-YU", "uk-UA", "hr-HR", "ro-RO", "sr-Latn-YU", "sk-SK", "sl-SI", "da-DK", "de-DE", "en-GB", "es-ES",
@@ -772,6 +901,7 @@ mod tests {
                 "zh-TW",
             ],
         ),
+        ("emulator", "windows_shims", &["none", "win31", "win32s", "WIN31", "Win32s"]),
         ("emulator", "voodoo", BOOL),
         ("emulator", "voodoo_model", &["voodoo1", "voodoo", "1", "voodoo2", "2"]),
         ("emulator", "voodoo_memory", &["4", "4mb", "8", "8mb", "12", "12mb"]),
@@ -815,7 +945,7 @@ mod tests {
     /// taken here, so a report from any setup Rust-DOS runs is accepted.
     #[test]
     fn takes_every_value_rust_dos_takes() {
-        assert_eq!(RUST_DOS_TAKES.len(), 45, "Rust-DOS's KEYS has 45");
+        assert_eq!(RUST_DOS_TAKES.len(), 46, "Rust-DOS's KEYS has 46");
         assert_eq!(RUST_DOS_TAKES.len(), SETTINGS.len());
         for def in SETTINGS {
             assert!(RUST_DOS_TAKES.iter().any(|(s, k, _)| *s == def.section && *k == def.key), "{} isn't in RUST_DOS_TAKES", def.id());
@@ -921,16 +1051,16 @@ mod tests {
     }
 
     #[test]
-    fn win32_takes_auto_true_or_false() {
-        assert_eq!(norm("emulator", "win32", "AUTO").unwrap(), "auto");
-        assert_eq!(norm("emulator", "win32", " auto ").unwrap(), "auto");
+    fn builtin_windows_takes_auto_true_or_false() {
+        assert_eq!(norm("emulator", "builtin_windows", "AUTO").unwrap(), "auto");
+        assert_eq!(norm("emulator", "builtin_windows", " auto ").unwrap(), "auto");
         for (raw, value) in [("true", "true"), ("On", "true"), ("yes", "true"), ("1", "true"), ("FALSE", "false"), ("off", "false"), ("no", "false"), ("0", "false")] {
-            assert_eq!(norm("emulator", "win32", raw).unwrap(), value, "{raw}");
+            assert_eq!(norm("emulator", "builtin_windows", raw).unwrap(), value, "{raw}");
         }
         for bad in ["sometimes", "2", "", "automatic"] {
-            assert!(norm("emulator", "win32", bad).is_err(), "{bad}");
+            assert!(norm("emulator", "builtin_windows", bad).is_err(), "{bad}");
         }
-        let def = find("emulator", "win32").unwrap();
+        let def = find("emulator", "builtin_windows").unwrap();
         assert_eq!(def.options().unwrap(), ["auto", "true", "false"]);
         assert_eq!(def.group(), "windows");
     }
@@ -938,14 +1068,14 @@ mod tests {
     #[test]
     fn windows_warnings() {
         let s = |list: &[(&str, &str)]| list.iter().map(|(k, v)| ("emulator".to_string(), k.to_string(), v.to_string())).collect::<Vec<_>>();
-        assert_eq!(warnings(&s(&[("win32", "false"), ("win32_version", "98se"), ("win32_depth", "16")])).len(), 2);
-        assert_eq!(warnings(&s(&[("win32", "false"), ("win32_desktop", "800x600"), ("win32_locale", "de-DE")])).len(), 2);
-        assert_eq!(warnings(&s(&[("win32", "true"), ("cpu", "486")])).len(), 1);
-        assert!(warnings(&s(&[("win32", "true"), ("cpu", "pentium_ii"), ("win32_depth", "8")])).is_empty());
-        // `auto`, and no win32 line (Rust-DOS's default is auto), run Windows programs.
-        assert!(warnings(&s(&[("win32", "auto"), ("win32_version", "98se"), ("win32_depth", "16"), ("win32_locale", "de-DE")])).is_empty());
-        assert!(warnings(&s(&[("win32_depth", "8"), ("win32_desktop", "800x600")])).is_empty());
-        assert!(warnings(&s(&[("win32", "auto"), ("cpu", "486")])).is_empty());
+        assert_eq!(warnings(&s(&[("builtin_windows", "false"), ("windows_version", "98se"), ("windows_color_depth", "16")])).len(), 2);
+        assert_eq!(warnings(&s(&[("builtin_windows", "false"), ("windows_resolution", "800x600"), ("windows_locale", "de-DE")])).len(), 2);
+        assert_eq!(warnings(&s(&[("builtin_windows", "true"), ("cpu", "486")])).len(), 1);
+        assert!(warnings(&s(&[("builtin_windows", "true"), ("cpu", "pentium_ii"), ("windows_color_depth", "8")])).is_empty());
+        // `auto`, and no builtin_windows line (Rust-DOS's default is auto), run Windows programs.
+        assert!(warnings(&s(&[("builtin_windows", "auto"), ("windows_version", "98se"), ("windows_color_depth", "16"), ("windows_locale", "de-DE")])).is_empty());
+        assert!(warnings(&s(&[("windows_color_depth", "8"), ("windows_resolution", "800x600")])).is_empty());
+        assert!(warnings(&s(&[("builtin_windows", "auto"), ("cpu", "486")])).is_empty());
     }
 
     #[test]
@@ -953,7 +1083,11 @@ mod tests {
         for d in SETTINGS {
             assert!(GROUPS.iter().any(|(id, _)| *id == d.group()), "{}", d.id());
         }
-        assert_eq!(find("emulator", "win32_depth").unwrap().group(), "windows");
+        // Every setting of the built-in Windows shows with the others.
+        for d in SETTINGS.iter().filter(|d| d.key == "builtin_windows" || d.key.starts_with("windows_")) {
+            assert_eq!(d.group(), "windows", "{}", d.id());
+        }
+        assert_eq!(find("emulator", "windows_shims").unwrap().group(), "windows");
         assert_eq!(find("emulator", "cpu").unwrap().group(), "machine");
         assert_eq!(find("joystick", "joysticktype").unwrap().group(), "input");
     }

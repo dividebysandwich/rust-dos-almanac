@@ -1,12 +1,13 @@
 //! The JSON API under `/api/v1`, for Rust-DOS and other clients.
 
 use super::auth::Actor;
+use super::recommend;
 use super::error::{Error, Result};
 use super::service::{games, moderation, reports, users};
 use super::state::AppState;
 use crate::model::*;
-use axum::extract::{Path, Query, Request, State};
-use axum::http::{HeaderValue, Method, header};
+use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::http::{HeaderValue, Method, header, request::Parts};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
@@ -47,6 +48,28 @@ pub fn router(state: AppState) -> Router<AppState> {
 }
 
 /// Every API request spends from the address's read budget; staff are exempt.
+/// Whether the client is a Rust-DOS before 1.11.0, which reads the
+/// Windows settings only under their old names
+/// (`settings_schema::wants_old_names`), from its `User-Agent`.
+struct OldNames(bool);
+
+impl<S: Send + Sync> FromRequestParts<S> for OldNames {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> std::result::Result<Self, Self::Rejection> {
+        let agent = parts.headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
+        Ok(OldNames(crate::settings_schema::wants_old_names(agent)))
+    }
+}
+
+/// `report` as the client reads it.
+fn for_client(mut report: ReportInfo, old: &OldNames) -> ReportInfo {
+    if old.0 {
+        recommend::report_for_old_client(&mut report);
+    }
+    report
+}
+
 async fn read_limit(State(state): State<AppState>, actor: Actor, req: Request, next: Next) -> Response {
     if !actor.is_staff()
         && let Err(e) = state.limits().read(actor.key)
@@ -92,8 +115,9 @@ async fn update_game(State(s): State<AppState>, actor: Actor, Path(slug): Path<S
     Ok(Json(games::update(&s, &actor, &slug, p).await?))
 }
 
-async fn game_reports(State(s): State<AppState>, actor: Actor, Path(slug): Path<String>) -> Result<Json<Vec<ReportInfo>>> {
-    Ok(Json(reports::for_game(&s.db, &actor, &slug).await?))
+async fn game_reports(State(s): State<AppState>, actor: Actor, old: OldNames, Path(slug): Path<String>) -> Result<Json<Vec<ReportInfo>>> {
+    let reports = reports::for_game(&s.db, &actor, &slug).await?;
+    Ok(Json(reports.into_iter().map(|r| for_client(r, &old)).collect()))
 }
 
 #[derive(Deserialize)]
@@ -104,8 +128,11 @@ struct ConfigQuery {
 }
 
 /// The recommended settings, as JSON or (`format=ini`) as a config fragment.
-async fn config(State(s): State<AppState>, actor: Actor, Path(slug): Path<String>, Query(q): Query<ConfigQuery>) -> Result<Response> {
-    let rec = reports::recommendation(&s.db, &actor, &slug, q.version).await?;
+async fn config(State(s): State<AppState>, actor: Actor, old: OldNames, Path(slug): Path<String>, Query(q): Query<ConfigQuery>) -> Result<Response> {
+    let mut rec = reports::recommendation(&s.db, &actor, &slug, q.version).await?;
+    if old.0 {
+        recommend::for_old_client(&mut rec);
+    }
     match q.format.as_deref() {
         None | Some("json") => Ok(Json(rec).into_response()),
         Some("ini") => {
@@ -135,20 +162,21 @@ async fn update_version(State(s): State<AppState>, actor: Actor, Path(id): Path<
     Ok(Json(games::update_version(&s, &actor, id, p).await?))
 }
 
-async fn create_report(State(s): State<AppState>, actor: Actor, Json(r): Json<NewReport>) -> Result<Json<ReportSaved>> {
-    Ok(Json(reports::create(&s, &actor, r).await?))
+async fn create_report(State(s): State<AppState>, actor: Actor, old: OldNames, Json(r): Json<NewReport>) -> Result<Json<ReportSaved>> {
+    let saved = reports::create(&s, &actor, r).await?;
+    Ok(Json(ReportSaved { report: for_client(saved.report, &old), ..saved }))
 }
 
-async fn report(State(s): State<AppState>, actor: Actor, Path(id): Path<i64>) -> Result<Json<ReportInfo>> {
-    Ok(Json(reports::get(&s.db, &actor, id).await?))
+async fn report(State(s): State<AppState>, actor: Actor, old: OldNames, Path(id): Path<i64>) -> Result<Json<ReportInfo>> {
+    Ok(Json(for_client(reports::get(&s.db, &actor, id).await?, &old)))
 }
 
-async fn update_report(State(s): State<AppState>, actor: Actor, Path(id): Path<i64>, Json(p): Json<ReportPatch>) -> Result<Json<ReportInfo>> {
-    Ok(Json(reports::update(&s, &actor, id, p).await?))
+async fn update_report(State(s): State<AppState>, actor: Actor, old: OldNames, Path(id): Path<i64>, Json(p): Json<ReportPatch>) -> Result<Json<ReportInfo>> {
+    Ok(Json(for_client(reports::update(&s, &actor, id, p).await?, &old)))
 }
 
-async fn bless(State(s): State<AppState>, actor: Actor, Path(id): Path<i64>) -> Result<Json<ReportInfo>> {
-    Ok(Json(reports::bless(&s, &actor, id).await?))
+async fn bless(State(s): State<AppState>, actor: Actor, old: OldNames, Path(id): Path<i64>) -> Result<Json<ReportInfo>> {
+    Ok(Json(for_client(reports::bless(&s, &actor, id).await?, &old)))
 }
 
 #[derive(Deserialize)]
@@ -160,8 +188,9 @@ struct ModQuery {
     page: u64,
 }
 
-async fn mod_reports(State(s): State<AppState>, actor: Actor, Query(q): Query<ModQuery>) -> Result<Json<Vec<ModReport>>> {
-    Ok(Json(moderation::reports(&s.db, &actor, q.hidden, q.source.as_deref(), q.page).await?))
+async fn mod_reports(State(s): State<AppState>, actor: Actor, old: OldNames, Query(q): Query<ModQuery>) -> Result<Json<Vec<ModReport>>> {
+    let reports = moderation::reports(&s.db, &actor, q.hidden, q.source.as_deref(), q.page).await?;
+    Ok(Json(reports.into_iter().map(|m| ModReport { report: for_client(m.report, &old), ..m }).collect()))
 }
 
 #[derive(Deserialize)]

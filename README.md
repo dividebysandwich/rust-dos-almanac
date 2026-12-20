@@ -17,7 +17,8 @@ rust-dos.com's Turbo Vision desktop, and a JSON API Rust-DOS can query.
 - DOS programs and Windows 3.1/95/98 programs alike: Rust-DOS runs Windows
   programs on its built-in Windows. Each version has a platform (`dos`,
   `win16`, `win32`, or none if unknown), and a Windows version is
-  recommended `win32=true` unless reports or a blessing set `win32` themselves.
+  recommended `builtin_windows=true` unless reports or a blessing set
+  `builtin_windows` themselves.
 
 Stack: Leptos 0.8 (SSR + hydration), Axum 0.8, SeaORM 2 on SQLite (MariaDB
 works via `DATABASE_URL=mysql://…`).
@@ -60,7 +61,7 @@ Other commands: `migrate`, `set-password <user>`.
 
 | Method & path | Who | |
 |---|---|---|
-| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`, 10 `cd_speed`, 11 `win32=auto`) |
+| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`, 10 `cd_speed`, 11 `win32=auto`, 12 the Windows settings' new names and `windows_shims`) |
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
@@ -169,15 +170,27 @@ game's own installer and program.
 
 Versions take `"platform": "dos" | "win16" | "win32"` in `POST /games`
 (`version`), `POST /games/{slug}/versions` and `PATCH /versions/{id}`
-(`null` clears it). Windows settings are `emulator.win32` (`auto`,
-Rust-DOS's default, starts the built-in Windows when DOS loads a Windows
-program; `true` always; `false` never; `on`, `yes` and `1` are taken as
-`true`, and `off`, `no` and `0` as `false`), `win32_version` (`95`, `98`,
-`98se`), `win32_depth` (`auto`, `8`, `16`, `24`, `32`), `win32_desktop`
-(`640x480`, `800x600`, `1024x768`) and `win32_locale` (the built-in Windows' system
-locales, such as `en-US` or `ru-RU`). Rust-DOS's `win32_dlls*` and
-`win32_trace`, and a profile's `[game] windows=` and `[install]`, are host
-or launch matters and are not accepted.
+(`null` clears it). Windows settings are `emulator.builtin_windows`
+(`auto`, Rust-DOS's default, starts the built-in Windows when DOS loads a
+Windows program; `true` always; `false` never; `on`, `yes` and `1` are
+taken as `true`, and `off`, `no` and `0` as `false`), `windows_version`
+(`95`, `98`, `98se`), `windows_color_depth` (`auto`, `8`, `16`, `24`,
+`32`), `windows_resolution` (`640x480`, `800x600`, `1024x768`),
+`windows_locale` (the built-in Windows' system locales, such as `en-US` or
+`ru-RU`) and `windows_shims` (`none`, `win31`, `win32s`). Rust-DOS's
+`windows_dll_folder`, `windows_replaced_dlls` and `windows_call_log`, and a
+profile's `[game] windows=` and `[install]`, are host or launch matters and
+are not accepted.
+
+Rust-DOS 1.11.0 renamed these settings: before, they were `win32`,
+`win32_version`, `win32_depth`, `win32_desktop`, `win32_locale` and
+`win32_shims`. Reports and pasted profiles may carry the old names, which
+are stored as the new ones; given under both, the new name wins. A client
+whose `User-Agent` is `rust-dos/x.y.z` with a version before 1.11.0 reads
+only the old names, so the answers of `GET /games/{slug}/config` (JSON and
+`ini`) and the reports the API gives back carry the old names for it, and
+the new ones for every other client. A migration renamed the settings of
+the reports stored before.
 
 `emulator.fps_cap` is Rust-DOS's frame rate cap for whichever card shows the
 picture: `auto` (Rust-DOS's default: 60 for a program that doesn't wait for

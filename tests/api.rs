@@ -36,7 +36,25 @@ impl Client {
     }
 
     async fn call(&self, method: Method, uri: &str, body: Option<Value>, token: Option<&str>, peer: &str, cf_ip: Option<&str>) -> (StatusCode, Value) {
+        self.call_as(None, method, uri, body, token, peer, cf_ip).await
+    }
+
+    /// `call` from a client whose `User-Agent` is `agent`.
+    #[allow(clippy::too_many_arguments)]
+    async fn call_as(
+        &self,
+        agent: Option<&str>,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+        peer: &str,
+        cf_ip: Option<&str>,
+    ) -> (StatusCode, Value) {
         let mut req = Request::builder().method(method).uri(uri);
+        if let Some(agent) = agent {
+            req = req.header("user-agent", agent);
+        }
         if body.is_some() {
             req = req.header("content-type", "application/json");
         }
@@ -255,11 +273,11 @@ async fn windows_flow() {
     // With no reports, a Windows version still gets the built-in Windows.
     let (_, config) = c.get(&format!("/api/v1/games/{slug}/config?version={version}")).await;
     assert_eq!(config["source"]["kind"], "none");
-    let w = setting(&config, "win32");
+    let w = setting(&config, "builtin_windows");
     assert_eq!((w["value"].as_str(), w["implied"].as_bool()), (Some("true"), Some(true)));
-    assert_eq!(config["ini"], "[emulator]\nwin32=true\n");
+    assert_eq!(config["ini"], "[emulator]\nbuiltin_windows=true\n");
     let (_, config) = c.get(&format!("/api/v1/games/{slug}/config")).await;
-    assert_eq!(setting(&config, "win32")["value"], "true", "every version is a Windows one");
+    assert_eq!(setting(&config, "builtin_windows")["value"], "true", "every version is a Windows one");
     let (_, config) = c.get("/api/v1/games/keen/config").await;
     assert_eq!(config["settings"], json!([]), "DOS games get nothing implied");
 
@@ -272,9 +290,9 @@ async fn windows_flow() {
     assert_eq!(s, StatusCode::OK, "{r}");
     let (_, config) = c.get(&format!("/api/v1/games/{slug}/config?version={version}")).await;
     assert_eq!(config["source"]["kind"], "consensus");
-    assert_eq!(setting(&config, "win32")["implied"], Value::Null, "reported, not implied");
-    assert_eq!(setting(&config, "win32_depth")["value"], "16");
-    assert_eq!(config["ini"], "[emulator]\ncpu=pentium_ii\nwin32=true\nwin32_version=98se\nwin32_depth=16\n");
+    assert_eq!(setting(&config, "builtin_windows")["implied"], Value::Null, "reported, not implied");
+    assert_eq!(setting(&config, "windows_color_depth")["value"], "16");
+    assert_eq!(config["ini"], "[emulator]\ncpu=pentium_ii\nbuiltin_windows=true\nwindows_version=98se\nwindows_color_depth=16\n");
 
     // Searching by platform.
     let names = |v: &Value| v.as_array().unwrap().iter().map(|g| g["slug"].as_str().unwrap().to_string()).collect::<Vec<_>>();
@@ -302,8 +320,8 @@ async fn windows_flow() {
     let (_, v) = c.call(Method::PATCH, &format!("/api/v1/versions/{keen_v}"), Some(json!({"platform": null})), Some(&token), "198.51.100.9", None).await;
     assert_eq!(v["platform"], Value::Null, "null clears it");
     let (_, schema) = c.get("/api/v1/schema").await;
-    assert_eq!(schema["version"], 11);
-    assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_depth" && s["group"] == "windows"));
+    assert_eq!(schema["version"], 12);
+    assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "windows_color_depth" && s["group"] == "windows"));
 }
 
 #[tokio::test]
@@ -330,7 +348,7 @@ async fn fps_cap_is_reported_and_recommended_under_its_new_name() {
     let cap = setting(&config, "fps_cap");
     assert_eq!((cap["section"].as_str(), cap["value"].as_str(), cap["agree"].as_i64()), (Some("emulator"), Some("60"), Some(2)));
     assert!(config["settings"].as_array().unwrap().iter().all(|s| s["key"] != "voodoo_fps_cap"));
-    assert_eq!(config["ini"], "[emulator]\nwin32=true\nfps_cap=60\n");
+    assert_eq!(config["ini"], "[emulator]\nbuiltin_windows=true\nfps_cap=60\n");
 
     // `off` is a value of its own, for programs measured by their frame rate.
     let (s, r) = c.post("/api/v1/reports", report(json!({"fps_cap": "OFF"})), "203.0.113.13").await;
@@ -379,7 +397,7 @@ async fn cd_pregap_is_reported_shown_to_moderators_and_handed_back() {
 
     // The download gives it back as the report had it, from the consensus
     // and from a blessing, as an [emulator] line, which Rust-DOS reads.
-    let ini = "[emulator]\nwin32=true\ncd_pregap=unreadable\n";
+    let ini = "[emulator]\nbuiltin_windows=true\ncd_pregap=unreadable\n";
     let uri = format!("/api/v1/games/{slug}/config?version={version}");
     let (_, config) = c.get(&uri).await;
     let pregap = setting(&config, "cd_pregap");
@@ -740,7 +758,7 @@ async fn a_version_keeps_how_rust_dos_starts_it() {
     assert_eq!(
         ini,
         Value::String(
-            "[emulator]\nwin32=true\n\n[launch]\ngame=C:\\PROGRA~1\\MTM\\MONSTER.EXE\ninstaller=D:\\SETUP.EXE\n".into()
+            "[emulator]\nbuiltin_windows=true\n\n[launch]\ngame=C:\\PROGRA~1\\MTM\\MONSTER.EXE\ninstaller=D:\\SETUP.EXE\n".into()
         )
     );
     assert_eq!(config["ini"], ini, "the JSON's ini is the same fragment");
@@ -777,8 +795,64 @@ async fn a_version_keeps_how_rust_dos_starts_it() {
     assert_eq!(
         ini,
         Value::String(
-            "[emulator]\nwin32=true\n\n# [launch]: this game needs its own [autoexec]:\n# Start it from the CD's menu:\n# D:\\AUTOPLAY.EXE\n"
+            "[emulator]\nbuiltin_windows=true\n\n# [launch]: this game needs its own [autoexec]:\n# Start it from the CD's menu:\n# D:\\AUTOPLAY.EXE\n"
                 .into()
         )
     );
+}
+
+#[tokio::test]
+async fn windows_settings_go_by_their_new_names_and_older_rust_dos_gets_the_old_ones() {
+    let (c, _) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "Rename Test", "version": {"label": "1.0", "platform": "win32", "files": [{"name": "RENAME.EXE", "crc32": "7e7e7e7e"}]}}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let slug = game["slug"].as_str().unwrap().to_string();
+    let version = game["versions"][0]["id"].as_i64().unwrap();
+    let report = |emulator: Value| json!({"game": slug, "version_id": version, "rating": "green", "settings": {"emulator": emulator}});
+    let old = "rust-dos/1.10.2";
+
+    // A Rust-DOS before 1.11.0 reports the old names, and one from 1.11.0
+    // the new ones, windows_shims included; both are stored under the new.
+    let sent_old = report(json!({"win32": "true", "win32_version": "98se", "win32_desktop": "800x600", "win32_shims": "win31"}));
+    let (s, r) = c.call_as(Some(old), Method::POST, "/api/v1/reports", Some(sent_old), None, "203.0.113.11", None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert!(r["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_desktop"), "answered in its names: {r}");
+    let id = r["id"].as_i64().unwrap();
+    let sent_new = report(json!({"builtin_windows": "true", "windows_version": "98se", "windows_resolution": "800x600", "windows_shims": "WIN31"}));
+    let (s, r) = c.call_as(Some("rust-dos/1.11.0"), Method::POST, "/api/v1/reports", Some(sent_new), None, "203.0.113.12", None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert!(r["settings"].as_array().unwrap().iter().any(|s| s["key"] == "windows_resolution"), "{r}");
+    let (s, r) = c.post("/api/v1/reports", report(json!({"windows_shims": "win95"})), "203.0.113.13").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+
+    let (_, stored) = c.get(&format!("/api/v1/reports/{id}")).await;
+    let keys: Vec<&str> = stored["settings"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, ["builtin_windows", "windows_version", "windows_resolution", "windows_shims"], "{stored}");
+
+    // The recommendation: new names for a browser and Rust-DOS 1.11.0, the
+    // old ones, in the same order, for Rust-DOS 1.10.
+    let uri = format!("/api/v1/games/{slug}/config?version={version}");
+    let new_ini = "[emulator]\nbuiltin_windows=true\nwindows_version=98se\nwindows_resolution=800x600\nwindows_shims=win31\n";
+    let old_ini = "[emulator]\nwin32=true\nwin32_version=98se\nwin32_desktop=800x600\nwin32_shims=win31\n";
+    for agent in [None, Some("rust-dos/1.11.0"), Some("Mozilla/5.0")] {
+        let (_, config) = c.call_as(agent, Method::GET, &uri, None, None, "198.51.100.1", None).await;
+        assert_eq!(config["ini"], new_ini, "{agent:?}");
+        assert_eq!(setting(&config, "windows_resolution")["agree"], 2, "{agent:?}");
+    }
+    let (_, config) = c.call_as(Some(old), Method::GET, &uri, None, None, "198.51.100.1", None).await;
+    assert_eq!(config["ini"], old_ini);
+    assert_eq!(setting(&config, "win32_desktop")["value"], "800x600");
+    assert!(config["settings"].as_array().unwrap().iter().all(|s| !s["key"].as_str().unwrap().starts_with("windows")), "{config}");
+    let (_, ini) = c.call_as(Some(old), Method::GET, &format!("{uri}&format=ini"), None, None, "198.51.100.1", None).await;
+    assert_eq!(ini, Value::String(old_ini.into()));
+    let (_, reports) = c.call_as(Some(old), Method::GET, &format!("/api/v1/games/{slug}/reports"), None, None, "198.51.100.1", None).await;
+    assert!(!reports.to_string().contains("windows_"), "{reports}");
+
+    // With no Windows setting reported, the implied one takes the client's name too.
+    let (_, keen) = c.post("/api/v1/games", json!({"name": "Implied Test", "version": {"label": "1.0", "platform": "win32", "files": [{"name": "IMPLIED.EXE", "crc32": "7f7f7f7f"}]}}), "203.0.113.2").await;
+    let uri = format!("/api/v1/games/{}/config", keen["slug"].as_str().unwrap());
+    let (_, config) = c.call_as(Some(old), Method::GET, &uri, None, None, "198.51.100.1", None).await;
+    assert_eq!(config["ini"], "[emulator]\nwin32=true\n");
+    let (_, config) = c.get(&uri).await;
+    assert_eq!(config["ini"], "[emulator]\nbuiltin_windows=true\n");
 }

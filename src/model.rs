@@ -92,7 +92,7 @@ impl Platform {
         }
     }
 
-    /// Whether it needs Rust-DOS's built-in Windows (`win32=true`).
+    /// Whether it needs Rust-DOS's built-in Windows (`builtin_windows=true`).
     pub fn is_windows(self) -> bool {
         matches!(self, Platform::Win16 | Platform::Win32)
     }
@@ -562,7 +562,7 @@ pub struct RecommendedSetting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voters: Option<u32>,
     /// Not from reports: the version's platform calls for it (a Windows
-    /// program needs `win32=true`).
+    /// program needs `builtin_windows=true`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub implied: bool,
 }

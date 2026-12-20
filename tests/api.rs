@@ -302,9 +302,8 @@ async fn windows_flow() {
     let (_, v) = c.call(Method::PATCH, &format!("/api/v1/versions/{keen_v}"), Some(json!({"platform": null})), Some(&token), "198.51.100.9", None).await;
     assert_eq!(v["platform"], Value::Null, "null clears it");
     let (_, schema) = c.get("/api/v1/schema").await;
-    assert_eq!(schema["version"], 12);
+    assert_eq!(schema["version"], 11);
     assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_depth" && s["group"] == "windows"));
-    assert!(schema["settings"].as_array().unwrap().iter().any(|s| s["key"] == "win32_shims" && s["group"] == "windows"));
 }
 
 #[tokio::test]
@@ -785,21 +784,20 @@ async fn a_version_keeps_how_rust_dos_starts_it() {
 }
 
 #[tokio::test]
-async fn reports_name_their_game_fixes_and_take_win32_shims() {
+async fn reports_name_their_game_fixes() {
     let (c, state) = Client::new().await;
     let (s, game) = c.post("/api/v1/games", json!({"name": "NFL Football"}), "203.0.113.1").await;
     assert_eq!(s, StatusCode::OK, "{game}");
     let report = |fixes: Value| {
         json!({
             "game": "nfl-football", "rating": "green", "game_fixes": fixes,
-            "settings": {"emulator": {"win32_shims": "WIN31"}},
+            "settings": {"emulator": {"memsize": "16"}},
         })
     };
     let fixes = json!(["nfl-football-win31-ticks", "nfl-football-coin-toss-flag", "nfl-football-win31-ticks"]);
     let (s, r) = c.post("/api/v1/reports", report(fixes), "203.0.113.2").await;
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!(r["game_fixes"], json!(["nfl-football-coin-toss-flag", "nfl-football-win31-ticks"]), "sorted, once each");
-    assert_eq!(setting(&r, "win32_shims")["value"], "win31");
     let (_, reports) = c.get("/api/v1/games/nfl-football/reports").await;
     assert_eq!(reports[0]["game_fixes"], r["game_fixes"]);
 

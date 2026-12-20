@@ -31,6 +31,7 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
     let rdv = existing.as_ref().and_then(|r| r.rust_dos_version.clone()).unwrap_or_default();
     let description = existing.as_ref().and_then(|r| r.description.clone()).unwrap_or_default();
     let notes = existing.as_ref().and_then(|r| r.notes.clone()).unwrap_or_default();
+    let fixes = existing.as_ref().map(|r| r.game_fixes.join(", ")).unwrap_or_default();
     // A new report may fill in what the almanac doesn't know of the game.
     let new = existing.is_none();
     let ask_year = new && game.year.is_none();
@@ -76,6 +77,23 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
             <label for="f-rdv">"Rust-DOS version"</label>
             <input id="f-rdv" name="rust_dos_version" class="input" value=rdv placeholder="1.7.5" autocomplete="off" />
         </div>
+        // Only Rust-DOS names the fixes that applied; staff may correct them.
+        {(!new)
+            .then(|| {
+                view! {
+                    <div class="field wide">
+                        <label for="f-fixes">"Game fixes"</label>
+                        <input
+                            id="f-fixes"
+                            name="game_fixes"
+                            class="input"
+                            value=fixes
+                            placeholder="nfl-football-win31-ticks"
+                            autocomplete="off"
+                        />
+                    </div>
+                }
+            })}
         {(ask_year || ask_publisher)
             .then(|| {
                 view! {

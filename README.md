@@ -92,7 +92,8 @@ Other commands: `migrate`, `set-password <user>`.
   run (`["nfl-football-win31-ticks"]`), at most 32, each lower-case
   letters, digits and dashes. Reports return them sorted, and the game's
   page shows them with the report. They are information: a
-  recommendation never sets them.
+  recommendation never sets them. Staff replace the list with
+  `PATCH /reports/{id}` and `game_fixes` (`[]` clears it).
 
 `POST /games` and `POST /games/{slug}/versions` take a `key` too (a
 `version` in `POST /games` takes the game's unless it has its own). With

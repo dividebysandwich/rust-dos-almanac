@@ -735,6 +735,10 @@ pub struct ReportPatch {
     pub settings: Option<SettingsMap>,
     pub rust_dos_version: Option<Option<String>>,
     pub hidden: Option<bool>,
+    /// Replaces the names of the game fixes that applied
+    /// (`NewReport::game_fixes`); `[]` clears them.
+    #[serde(default)]
+    pub game_fixes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

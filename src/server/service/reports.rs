@@ -328,6 +328,10 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
         m.rust_dos_version = Set(rust_dos_version(v.as_deref())?);
         changes.push("rust-dos version");
     }
+    if let Some(f) = &patch.game_fixes {
+        m.game_fixes = Set(game_fixes(f)?);
+        changes.push("game fixes");
+    }
     if let Some(h) = patch.hidden {
         m.hidden = Set(h);
         changes.push(if h { "hidden" } else { "shown" });

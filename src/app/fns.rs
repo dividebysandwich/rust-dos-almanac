@@ -254,6 +254,7 @@ pub async fn edit_report(
     rust_dos_version: String,
     #[server(default)] description: String,
     #[server(default)] notes: String,
+    #[server(default)] game_fixes: String,
     #[server(default)] settings: HashMap<String, String>,
 ) -> Result<(), ServerFnError> {
     let (state, actor) = ctx().await?;
@@ -266,6 +267,7 @@ pub async fn edit_report(
         settings: Some(settings_from_form(settings)),
         rust_dos_version: Some(opt(&rust_dos_version)),
         hidden: None,
+        game_fixes: Some(parse_list(&game_fixes)),
     };
     reports::update(&state, &actor, id, patch).await?;
     leptos_axum::redirect(&format!("/games/{game}#report-{id}"));

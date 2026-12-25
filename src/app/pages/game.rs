@@ -391,10 +391,13 @@ fn ConfigWindow(slug: String, config: Result<Recommendation, ServerFnError>) -> 
         RecommendationSource::None => view! { <p class="source">"No settings reported yet."</p> }.into_any(),
     };
     let has_settings = !rec.settings.is_empty();
+    // Reports that say the game runs without any.
+    let defaults = !has_settings && !matches!(rec.source, RecommendationSource::None);
     let ini = rec.ini.clone();
     view! {
         <Window title="Recommended settings" class="config">
             {badge}
+            {defaults.then(|| view! { <p class="muted">"No settings needed: Rust-DOS's defaults."</p> })}
             {has_settings
                 .then(|| {
                     view! {
@@ -483,7 +486,7 @@ fn ReportCard(slug: String, report: ReportInfo) -> impl IntoView {
                         </p>
                     }
                 })}
-            <SettingChips settings=report.settings.clone() />
+            <SettingChips settings=report.settings.clone() chosen_only=report.chosen_only />
             {move || {
                 session
                     .is_staff()

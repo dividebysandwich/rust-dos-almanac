@@ -2,7 +2,7 @@ use super::games::{self, find_version, find_visible};
 use super::{id32, key_hash, log_action};
 use crate::model::*;
 use crate::server::auth::{Actor, now};
-use crate::server::entities::{blessing, game, game_version, report, report_setting, user};
+use crate::server::entities::{blessing, game, game_version, report, report_default, report_setting, user};
 use crate::server::error::{Error, Result};
 use crate::server::recommend;
 use crate::server::state::AppState;
@@ -112,8 +112,26 @@ fn set_launch(m: &mut report::ActiveModel, launch: Option<&LaunchInfo>) {
     m.launch_notes = Set(l.notes);
 }
 
-async fn write_settings(db: &impl ConnectionTrait, report_id: i32, settings: Vec<(String, String, String)>) -> Result<()> {
+type Settings = Vec<(String, String, String)>;
+
+/// The settings of a report of a Rust-DOS up to 1.11.0, which names every
+/// setting: those somebody chose, and those at that version's default. None
+/// for any other report, whose settings are all it says.
+fn split_chosen(version: Option<&str>, settings: &Settings) -> Option<(Settings, Settings)> {
+    let defaults = migration::unchosen::unchosen(version, settings)?;
+    let is_default = |(section, key, _): &(String, String, String)| defaults.iter().any(|(s, k)| s == section && k == key);
+    let (defaults, chosen) = settings.iter().cloned().partition(is_default);
+    Some((chosen, defaults))
+}
+
+/// The report's `settings`, and the `defaults` it named (`split_chosen`),
+/// in place of those it had.
+async fn write_settings(db: &impl ConnectionTrait, report_id: i32, settings: Settings, defaults: Settings) -> Result<()> {
     report_setting::Entity::delete_many().filter(report_setting::Column::ReportId.eq(report_id)).exec(db).await?;
+    report_default::Entity::delete_many().filter(report_default::Column::ReportId.eq(report_id)).exec(db).await?;
+    for (section, key, value) in defaults {
+        report_default::ActiveModel { report_id: Set(report_id), section: Set(section), key: Set(key), value: Set(value) }.insert(db).await?;
+    }
     for (section, key, value) in settings {
         report_setting::ActiveModel { report_id: Set(report_id), section: Set(section), key: Set(key), value: Set(value) }.insert(db).await?;
     }
@@ -155,6 +173,7 @@ pub async fn infos(db: &DatabaseConnection, actor: &Actor, reports: Vec<report::
             Some(ReportInfo {
                 launch: if actor.is_staff() { r.launch() } else { None },
                 game_fixes: fix_names(r.game_fixes.as_deref()),
+                chosen_only: r.chosen_only,
                 id: r.id.into(),
                 game_id: r.game_id.into(),
                 version_id: r.version_id.map(i64::from),
@@ -219,6 +238,10 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
     let description = if actor.is_staff() { description(input.description.as_deref())? } else { None };
     let notes = notes(input.notes.as_deref())?;
     let rdv = rust_dos_version(input.rust_dos_version.as_deref())?;
+    let (settings, defaults, chosen_only) = match split_chosen(rdv.as_deref(), &settings) {
+        Some((chosen, defaults)) if !input.chosen_only => (chosen, defaults, true),
+        _ => (settings, Vec::new(), input.chosen_only),
+    };
     let owner_key = key_hash(input.key.as_deref())?;
     let year = games::year(input.year)?;
     let publisher = games::opt_text("publisher", input.publisher.as_deref(), 200)?;
@@ -253,6 +276,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
             m.notes = Set(notes);
             m.rust_dos_version = Set(rdv);
             m.game_fixes = Set(fixes);
+            m.chosen_only = Set(chosen_only);
             m.source_hash = Set(actor.source.clone());
             m.updated_at = Set(t);
             set_launch(&mut m, launch.as_ref());
@@ -272,6 +296,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
                 notes: Set(notes),
                 rust_dos_version: Set(rdv),
                 game_fixes: Set(fixes),
+                chosen_only: Set(chosen_only),
                 user_id: Set(actor.user_id()),
                 source_hash: Set(actor.source.clone()),
                 owner_key: Set(owner_key.clone()),
@@ -284,7 +309,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
             (r.insert(&txn).await?, false)
         }
     };
-    write_settings(&txn, r.id, settings).await?;
+    write_settings(&txn, r.id, settings, defaults).await?;
     games::fill_in(&txn, &g, owner_key.as_deref(), year, publisher.as_deref()).await?;
     // A hidden report (one staff hid, replaced by its key) teaches nothing.
     if let (Some(vid), Some(l)) = (version_id, &launch)
@@ -342,7 +367,7 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
     let txn = db.begin().await?;
     let r = m.update(&txn).await?;
     if let Some(s) = new_settings {
-        write_settings(&txn, r.id, s).await?;
+        write_settings(&txn, r.id, s, Vec::new()).await?;
         changes.push("settings");
     }
     // Moving a blessed report to another version would leave the blessing pointing elsewhere.

@@ -89,6 +89,9 @@ Other commands: `migrate`, `set-password <user>`.
 - `year`, `publisher`: fill in what the game lacks. A game added with
   `POST /games` and a `key` takes its adder's corrections from reports with
   the same key, until staff edit it.
+- `chosen_only`: `true` says that `settings` are those somebody chose, and
+  that every other setting was at Rust-DOS's default. Such a report votes
+  for leaving out what it leaves out (below).
 - `game_fixes`: the names of the Rust-DOS game fixes that applied in the
   run (`["nfl-football-win31-ticks"]`), at most 32, each lower-case
   letters, digits and dashes. Reports return them sorted, and the game's
@@ -116,7 +119,22 @@ pasted, and fill themselves in from it, in the browser
 Report settings are `{"emulator": {"cpu": "486", "memsize": "16"}, "sound": {"sbtype": "sb16"}}`.
 They are validated against the values Rust-DOS accepts (`src/settings_schema.rs`)
 and normalised (`586` → `pentium`, `0x220` → `220`, `on` → `true`).
-`[drives]`, `[autoexec]` and file paths are deliberately not accepted.
+`[drives]`, `[autoexec]` and file paths are deliberately not accepted. A
+value that is empty or `default` is left out.
+
+A recommendation names the settings that a game needs. For one it leaves
+out, Rust-DOS uses the player's own configuration, or its default. For each
+setting, a report with `chosen_only` that doesn't name it votes for nothing,
+and where nothing wins, or ties without a newer green report for a value,
+the setting is left out. A report without `chosen_only`, such as one from
+the website, has no vote on what it leaves out.
+
+Rust-DOS up to 1.11.0 sends every setting it knows, chosen or not. When a
+report names all those its version knows, the values that are that version's
+defaults are taken out, and it gets `chosen_only` (`migration/src/unchosen.rs`
+has the defaults of each version). The values taken out stay in the table
+`report_defaults`. A migration did the same for the reports stored before,
+and undoing it puts them back.
 
 Versions keep how Rust-DOS starts them, for its `[launch]` section: the
 DOS paths of the game's program and of its installer, a kind, and notes.
@@ -178,9 +196,9 @@ taken as `true`, and `off`, `no` and `0` as `false`), `windows_version`
 `32`), `windows_resolution` (`640x480`, `800x600`, `1024x768`),
 `windows_locale` (the built-in Windows' system locales, such as `en-US` or
 `ru-RU`), `windows_shims` (`none`, `win31`, `win32s`) and `window_timers`
-(`win98`, Rust-DOS's default, where a window timer comes every 55 ms at
-most, as on Windows 98; `fast`, up to 100 times a second, as in Rust-DOS
-1.11 and before). Rust-DOS's `windows_dll_folder`, `windows_replaced_dlls`
+(`win98`, where a window timer comes every 55 ms at most, as on Windows
+98; `fast`, up to 100 times a second, as in Rust-DOS 1.11 and before and
+by default in 1.11.1). Rust-DOS's `windows_dll_folder`, `windows_replaced_dlls`
 and `windows_call_log`, and a profile's `[game] windows=` and `[install]`,
 are host or launch matters and are not accepted.
 
@@ -240,9 +258,9 @@ shows each picture while it reads the next from the disc, and flashes past
 at `max`. The form offers `max` and every speed, and when reports tie, the
 speed nearest the median wins, as for other numbers.
 
-Rust-DOS sends every one of its almanac keys (`KEYS` in
-`rust-dos/src/almanac.rs`) with each report, and the almanac rejects a
-report with a key or value it doesn't know. A key or value Rust-DOS adds
+Rust-DOS sends those of its almanac keys (`KEYS` in
+`rust-dos/src/almanac.rs`) that were chosen with each report, and the
+almanac rejects a report with a key or value it doesn't know. A key or value Rust-DOS adds
 must be added to `src/settings_schema.rs` before a release that sends it;
 `a_current_rust_dos_report_is_accepted` there holds a report as it sends it.
 `RUST_DOS_TAKES` in its tests lists, for each key, the values Rust-DOS's

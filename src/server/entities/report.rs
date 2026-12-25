@@ -28,6 +28,9 @@ pub struct Model {
     /// The Rust-DOS game fixes that applied in the run it reports, by
     /// name, sorted, joined with commas; None for none.
     pub game_fixes: Option<String>,
+    /// Its settings are those somebody chose; what it leaves out was at
+    /// Rust-DOS's default.
+    pub chosen_only: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }

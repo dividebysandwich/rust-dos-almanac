@@ -914,3 +914,66 @@ async fn reports_name_their_game_fixes() {
     let (_, r) = patch(json!({"game_fixes": []})).await;
     assert_eq!(r["game_fixes"], json!([]), "cleared");
 }
+
+#[tokio::test]
+async fn reports_hold_what_was_chosen_and_vote_for_leaving_the_rest_out() {
+    let (c, _) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "Mayday"}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let config = async || c.get("/api/v1/games/mayday/config").await.1;
+    let post = async |body: Value, peer: &str| {
+        let (s, r) = c.post("/api/v1/reports", body, peer).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        r
+    };
+
+    // A report of 1.11.0 names every setting, under any spelling.
+    let mut all = serde_json::Map::new();
+    for (section, key, value) in migration::unchosen::all_defaults("1.11.0").unwrap() {
+        let value = if key == "ems" { "on".to_string() } else { value };
+        all.entry(section).or_insert_with(|| json!({}))[key] = json!(value);
+    }
+    let mut old = json!({"game": "mayday", "rating": "green", "rust_dos_version": "1.11.0", "settings": all});
+    old["settings"]["emulator"]["cycles"] = json!("20000");
+    let key = "0f3e5a1c-7b2d-4e8f-9a6b-1c2d3e4f5a6b";
+    old["key"] = json!(key);
+    let r = post(old.clone(), "203.0.113.2").await;
+    assert_eq!(r["chosen_only"], true);
+    assert_eq!(r["settings"], json!([{"section": "emulator", "key": "cycles", "value": "20000"}]));
+    assert_eq!(config().await["ini"], "[emulator]\ncycles=20000\n");
+
+    // With one setting missing it doesn't say what was chosen, and its key
+    // replaces the one before.
+    old["settings"]["emulator"].as_object_mut().unwrap().remove("core");
+    let r = post(old, "203.0.113.2").await;
+    assert_eq!((r["replaced"].clone(), r["chosen_only"].clone()), (json!(true), Value::Null));
+    assert_eq!(r["settings"].as_array().unwrap().len(), 45);
+    let settings = json!({"emulator": {"cycles": "20000", "core": "default", "cpu": ""}});
+    let r = post(json!({"game": "mayday", "rating": "green", "key": key, "settings": settings}), "203.0.113.2").await;
+    assert_eq!(r["settings"].as_array().unwrap().len(), 1, "{r}");
+
+    // Reports from the website have no vote on what they leave out.
+    for n in 10..13 {
+        let settings = json!({"sound": {"sbtype": "sb16"}});
+        post(json!({"game": "mayday", "rating": "green", "settings": settings}), &format!("203.0.113.{n}")).await;
+    }
+    assert_eq!(config().await["ini"], "[emulator]\ncycles=20000\n\n[sound]\nsbtype=sb16\n");
+
+    // Ten that ran at the default outvote the one with `cycles`, and a value
+    // that equals a default is as good as any other.
+    for n in 20..30 {
+        let settings = json!({"sound": {"sbtype": "sb16"}});
+        let body = json!({"game": "mayday", "rating": "green", "rust_dos_version": "1.11.1", "chosen_only": true, "settings": settings});
+        let r = post(body, &format!("203.0.113.{n}")).await;
+        assert_eq!((r["chosen_only"].clone(), r["settings"].as_array().unwrap().len()), (json!(true), 1));
+    }
+    let answer = config().await;
+    assert_eq!(answer["ini"], "[sound]\nsbtype=sb16\n");
+    assert_eq!(setting(&answer, "sbtype")["agree"], 13);
+
+    // A game that needs nothing still has a consensus.
+    c.post("/api/v1/games", json!({"name": "Plain"}), "203.0.113.1").await;
+    post(json!({"game": "plain", "rating": "green", "chosen_only": true}), "203.0.113.40").await;
+    let (_, plain) = c.get("/api/v1/games/plain/config").await;
+    assert_eq!((plain["source"]["kind"].clone(), plain["settings"].clone()), (json!("consensus"), json!([])));
+}

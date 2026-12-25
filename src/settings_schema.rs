@@ -203,8 +203,8 @@ const WIN32_MODES: &[&str] = &["auto", "true", "false"];
 const WINDOWS_SHIMS: &[&str] = &["none", "win31", "win32s"];
 
 /// How often a window timer (SetTimer) of the built-in Windows comes
-/// (`window_timers`): every 55 ms at most, as on Windows 98 and by
-/// default, or up to 100 times a second, as in Rust-DOS 1.11 and before.
+/// (`window_timers`): every 55 ms at most, as on Windows 98, or up to 100
+/// times a second, as in Rust-DOS 1.11 and before and 1.11.1's default.
 const WINDOW_TIMERS: &[&str] = &["win98", "fast"];
 
 /// The other spellings of a yes or no that Rust-DOS's `parse_bool` takes,
@@ -534,7 +534,8 @@ pub fn normalize_all(input: &BTreeMap<String, BTreeMap<String, String>>) -> Resu
         let mut keys: Vec<_> = keys.iter().collect();
         keys.sort_by_key(|(key, _)| !is_old_name(section, key));
         for (key, value) in keys {
-            if value.trim().is_empty() {
+            // `default` says that nobody chose a value.
+            if value.trim().is_empty() || value.trim().eq_ignore_ascii_case("default") {
                 continue;
             }
             if let Some(which) = renderer_old_name(section, key) {

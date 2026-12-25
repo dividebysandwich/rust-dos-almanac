@@ -523,6 +523,11 @@ pub struct ReportInfo {
     /// name, sorted.
     #[serde(default)]
     pub game_fixes: Vec<String>,
+    /// `settings` are those somebody chose; what it leaves out was at
+    /// Rust-DOS's default. Without this, it leaves out what it doesn't
+    /// know.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub chosen_only: bool,
 }
 
 /// What `POST /reports` answers: the report, and whether it replaced the
@@ -562,7 +567,8 @@ pub struct RecommendedSetting {
     /// Reports that chose this value (consensus only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agree: Option<u32>,
-    /// Reports that set this key at all (consensus only).
+    /// Reports that say something of this key: those that set it, and those
+    /// that had it at the default (`chosen_only`) (consensus only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voters: Option<u32>,
     /// Not from reports: the version's platform calls for it (a Windows
@@ -689,6 +695,10 @@ pub struct NewReport {
     /// only: a recommendation never sets them.
     #[serde(default)]
     pub game_fixes: Vec<String>,
+    /// `settings` are those somebody chose, and every other setting was at
+    /// Rust-DOS's default: the report votes for leaving those out.
+    #[serde(default)]
+    pub chosen_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

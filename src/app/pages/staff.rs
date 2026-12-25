@@ -199,7 +199,7 @@ fn ModRow(item: ModReport, hide: ServerAction<SetReportHidden>) -> impl IntoView
                 </A>
             </p>
             {r.description.clone().map(|d| view! { <p class="description">{d}</p> })}
-            <SettingChips settings=r.settings.clone() />
+            <SettingChips settings=r.settings.clone() chosen_only=r.chosen_only />
             {launch}
             <div class="staff-bar">
                 <ActionForm action=hide attr:class="inline">

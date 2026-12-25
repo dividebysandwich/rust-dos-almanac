@@ -58,7 +58,8 @@ lets moderators hide everything from one source.
 Other commands: `migrate`, `set-password <user>`. `migrate --dry-run` lists
 what the migration to chosen settings would change in the stored reports,
 with what each keeps and what is taken out. It opens the database for
-reading only, so it can run beside the server that is to be updated.
+reading only, so it can run beside the server that is to be updated. It
+stops with an error if the database lacks an earlier migration.
 
 ## API (`/api/v1`)
 
@@ -117,7 +118,8 @@ game's slug as `game`, to report on it or add a version to it instead.
 
 The report and new game forms take a game profile, chosen as a file or
 pasted, and fill themselves in from it, in the browser
-(`model::parse_config`). The file itself is never sent.
+(`model::parse_config`). A line with `default` fills in nothing. The file
+itself is never sent.
 
 Report settings are `{"emulator": {"cpu": "486", "memsize": "16"}, "sound": {"sbtype": "sb16"}}`.
 They are validated against the values Rust-DOS accepts (`src/settings_schema.rs`)
@@ -135,9 +137,13 @@ the website, has no vote on what it leaves out.
 Rust-DOS up to 1.11.0 sends every setting it knows, chosen or not. When a
 report names all those its version knows, the values that are that version's
 defaults are taken out, and it gets `chosen_only` (`migration/src/unchosen.rs`
-has the defaults of each version). The values taken out stay in the table
-`report_defaults`. A migration did the same for the reports stored before,
-and undoing it puts them back.
+has the defaults of each version). A build made after a release still says
+that release's version: of the settings that came later, it loses those at
+their default too. The values taken out stay in the table
+`report_defaults`, also when staff edit the report, but for the settings
+that the edit names. A migration did the same for the reports stored
+before, and undoing it (`Migrator::down`, which no command runs) puts them
+back.
 
 Versions keep how Rust-DOS starts them, for its `[launch]` section: the
 DOS paths of the game's program and of its installer, a kind, and notes.

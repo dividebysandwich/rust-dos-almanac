@@ -153,8 +153,18 @@ pub fn unchosen(version: Option<&str>, settings: &[(String, String, String)]) ->
             out.push((section.to_string(), key.to_string()));
         }
     }
-    // Builds made after 1.11.0 still say 1.11.0, and send this with `fast`
-    // for their default, until reports say what was chosen (`chosen_only`).
+    // A build made after a release still says that release's version, and
+    // sends settings that came later. Nobody chose one at the default it
+    // came with either.
+    for sent in SENT.iter().filter(|sent| sent.2 > version) {
+        let (section, key, ..) = *sent;
+        let default = default_of(version, sent, |key| value("emulator", key));
+        if default.is_some() && value(section, key) == default {
+            out.push((section.to_string(), key.to_string()));
+        }
+    }
+    // The same for builds after 1.11.0, until reports say what was chosen
+    // (`chosen_only`).
     if version == V1_11_0 && value("emulator", "window_timers") == Some("fast") {
         out.push(("emulator".to_string(), "window_timers".to_string()));
     }
@@ -247,6 +257,20 @@ mod tests {
             assert_eq!(unchosen(Some("1.11.0"), &some), None);
         }
         assert_eq!(unchosen(Some("1.11.0"), &[]), None);
+    }
+
+    #[test]
+    fn a_build_after_a_release_reports_later_settings() {
+        let kept = |value: &str| {
+            let mut settings = all_defaults("1.10.1").unwrap();
+            settings.push(("emulator".into(), "cd_speed".into(), value.into()));
+            settings.push(("emulator".into(), "windows_shims".into(), "none".into()));
+            let out = unchosen(Some("1.10.1"), &settings).unwrap();
+            settings.retain(|(s, k, _)| !out.contains(&(s.clone(), k.clone())));
+            settings.into_iter().map(|(_, k, v)| format!("{k}={v}")).collect::<Vec<_>>()
+        };
+        assert!(kept("max").is_empty());
+        assert_eq!(kept("2x"), ["cd_speed=2x"]);
     }
 
     #[test]

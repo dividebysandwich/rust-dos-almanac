@@ -977,3 +977,47 @@ async fn reports_hold_what_was_chosen_and_vote_for_leaving_the_rest_out() {
     let (_, plain) = c.get("/api/v1/games/plain/config").await;
     assert_eq!((plain["source"]["kind"].clone(), plain["settings"].clone()), (json!("consensus"), json!([])));
 }
+
+/// Staff edit a report of a Rust-DOS that named every setting: what they
+/// leave out keeps the default it was sent with, for the migration's
+/// `down`, and a whole list is split as in a new report.
+#[tokio::test]
+async fn an_edit_keeps_the_defaults_a_report_was_sent_with() {
+    use rust_dos_almanac::server::entities::report_default;
+    use sea_orm::EntityTrait;
+
+    let (c, state) = Client::new().await;
+    c.post("/api/v1/games", json!({"name": "Mayday"}), "203.0.113.1").await;
+    let mut all = serde_json::Map::new();
+    for (section, key, value) in migration::unchosen::all_defaults("1.11.0").unwrap() {
+        all.entry(section).or_insert_with(|| json!({}))[key] = json!(value);
+    }
+    all["emulator"]["cycles"] = json!("20000");
+    let report = json!({"game": "mayday", "rating": "green", "rust_dos_version": "1.11.0", "settings": all.clone()});
+    let (s, sent) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{sent}");
+    let defaults = async || {
+        let rows = report_default::Entity::find().all(&state.db).await.unwrap();
+        rows.into_iter().map(|d| d.key).collect::<Vec<_>>()
+    };
+    assert_eq!(defaults().await.len(), 45);
+
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/reports/{}", sent["id"]);
+    let patch = async |settings: Value| {
+        let body = json!({"settings": settings});
+        let (s, r) = c.call(Method::PATCH, &uri, Some(body), Some(&token), "198.51.100.9", None).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        r
+    };
+    let r = patch(json!({"emulator": {"cycles": "30000", "cpu": "386"}})).await;
+    assert_eq!((r["settings"].as_array().unwrap().len(), r["chosen_only"].clone()), (2, json!(true)));
+    let kept = defaults().await;
+    assert!(kept.len() == 44 && !kept.contains(&"cpu".to_string()), "{kept:?}");
+
+    let r = patch(Value::Object(all)).await;
+    assert_eq!(r["settings"], json!([{"section": "emulator", "key": "cycles", "value": "20000"}]));
+    assert_eq!((r["chosen_only"].clone(), defaults().await.len()), (json!(true), 45));
+}

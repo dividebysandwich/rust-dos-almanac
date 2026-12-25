@@ -1,8 +1,9 @@
 //! `migrate --dry-run`: what the migration to chosen settings would do to
 //! the stored reports, before it runs.
 
-use migration::m20261225_000008_chosen_settings::plan;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, Statement};
+use migration::m20261225_000008_chosen_settings::{self as chosen, plan};
+use migration::{MigrationName, Migrator, MigratorTrait};
+use sea_orm::{AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -12,19 +13,32 @@ fn lines(settings: &[(String, String, String)]) -> String {
 }
 
 /// A list of the reports it changes, with what each keeps and what is taken
-/// out, and the counts. Sends only SELECT statements.
+/// out, and the counts. Sends only SELECT statements. An error for a
+/// database that lacks an earlier migration: its settings can have old
+/// names, and the list would say that nothing changes.
 pub async fn chosen_settings(db: &DatabaseConnection) -> Result<String, DbErr> {
     let select = |sql: &str| Statement::from_string(db.get_database_backend(), sql);
-    if db.query_all_raw(select("SELECT chosen_only FROM reports LIMIT 1")).await.is_ok() {
+    let this = chosen::Migration.name().to_string();
+    let pending = Migrator::get_pending_migrations_read_only(db).await?;
+    let pending: Vec<String> = pending.iter().map(|m| m.name().to_string()).collect();
+    if !pending.contains(&this) {
         return Ok("The database has this migration already: nothing would change.\n".to_string());
     }
+    let earlier: Vec<String> = pending.into_iter().take_while(|name| *name != this).collect();
+    if !earlier.is_empty() {
+        return Err(DbErr::Migration(format!("the database lacks earlier migrations, which this list needs: {}", earlier.join(", "))));
+    }
+    // One view of the reports while the old server writes. MySQL refuses
+    // writes in it; SQLite's connection is read-only (`connect_read_only`).
+    let mode = (db.get_database_backend() == DbBackend::MySql).then_some(AccessMode::ReadOnly);
+    let txn = db.begin_with_config(None, mode).await?;
     let sql = "SELECT reports.id AS id, games.slug AS slug, reports.rating AS rating \
                FROM reports JOIN games ON games.id = reports.game_id";
     let mut games: BTreeMap<i32, (String, String)> = BTreeMap::new();
-    for row in db.query_all_raw(select(sql)).await? {
+    for row in txn.query_all_raw(select(sql)).await? {
         games.insert(row.try_get("", "id")?, (row.try_get("", "slug")?, row.try_get("", "rating")?));
     }
-    let changes = plan(db).await?;
+    let changes = plan(&txn).await?;
     let mut out = String::new();
     let mut taken: BTreeMap<String, usize> = BTreeMap::new();
     for change in &changes {

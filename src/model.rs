@@ -867,6 +867,8 @@ pub struct PastedConfig {
 /// unreadable` gives `cd_pregap=unreadable`, over an `[emulator]` line
 /// too, as Rust-DOS reports it. `renderer` and the old lines it replaced
 /// are read as Rust-DOS reads them (`settings_schema::renderer_of`).
+/// `key=default` says that nobody chose a value: it gives none, and takes
+/// back the lines before it that set the same setting.
 pub fn parse_config(text: &str) -> PastedConfig {
     use crate::settings_schema::{old_renderer_value, renderer_of, renderer_old_name};
     let mut out = PastedConfig::default();
@@ -926,6 +928,17 @@ pub fn parse_config(text: &str) -> PastedConfig {
             continue;
         }
         if !crate::settings_schema::SECTIONS.contains(&section.as_str()) {
+            continue;
+        }
+        if value.eq_ignore_ascii_case("default")
+            && let Some(def) = crate::settings_schema::find(&section, &key)
+        {
+            if def.section == "emulator" && def.key == "renderer" {
+                renderer = None;
+                old_renderer = [None, None];
+            }
+            out.settings.retain(|(s, k, _)| !(s == def.section && k == def.key));
+            out.from_old.retain(|id| *id != def.id());
             continue;
         }
         if let Some(which) = renderer_old_name(&section, &key) {
@@ -1241,6 +1254,24 @@ KEEN4E
         let p = parse_config("[emulator]\nfps_cap=300\n");
         assert!(p.settings.is_empty());
         assert_eq!(p.problems.len(), 1);
+    }
+
+    /// Rust-DOS writes `default` for each setting that nobody chose.
+    #[test]
+    fn a_pasted_default_gives_no_value() {
+        let settings = |text: &str| {
+            let p = parse_config(text);
+            assert!(p.problems.is_empty(), "{text}: {:?}", p.problems);
+            p.settings.into_iter().map(|(s, k, v)| format!("{s}.{k}={v}")).collect::<Vec<_>>()
+        };
+        let whole: String = crate::settings_schema::SETTINGS.iter().map(|d| format!("[{}]\n{}=default\n", d.section, d.key)).collect();
+        assert!(settings(&whole).is_empty());
+        // It takes back a line above it, under an old name too, and a line
+        // below it counts.
+        assert!(settings("[emulator]\ncpu=386\ncpu=Default\nwin32=true\nbuiltin_windows=default\n").is_empty());
+        assert_eq!(settings("[emulator]\ncpu=default\ncpu=386\nfps_cap=default\nvoodoo_fps_cap=60\n"), ["emulator.cpu=386", "emulator.fps_cap=60"]);
+        assert!(settings("[emulator]\nrenderer=opengl\ntoadforce_renderer=software\nrenderer=default\n").is_empty());
+        assert_eq!(settings("[emulator]\nrenderer=default\nvoodoo_renderer=opengl\n"), ["emulator.renderer=opengl"]);
     }
 
     /// `renderer` (rust-dos#2081), and the `voodoo_renderer` and

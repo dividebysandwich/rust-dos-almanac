@@ -24,7 +24,8 @@ pub async fn connect(url: &str) -> Result<DatabaseConnection, DbErr> {
 }
 
 /// `connect` for reading: a statement that writes fails on SQLite, and a
-/// database that isn't there isn't made.
+/// database that isn't there isn't made. MySQL has no such connection: what
+/// reads there uses a read-only transaction.
 pub async fn connect_read_only(url: &str) -> Result<DatabaseConnection, DbErr> {
     let mut opt = ConnectOptions::new(url);
     opt.sqlx_logging(false);

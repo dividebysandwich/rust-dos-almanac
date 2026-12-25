@@ -361,13 +361,30 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
         m.hidden = Set(h);
         changes.push(if h { "hidden" } else { "shown" });
     }
-    let new_settings = patch.settings.as_ref().map(settings).transpose()?;
+    let new_settings = match patch.settings.as_ref().map(settings).transpose()? {
+        // One that names every setting says no more than in a new report.
+        Some(all) => match split_chosen(m.rust_dos_version.as_ref().as_deref(), &all) {
+            Some((chosen, defaults)) => {
+                m.chosen_only = Set(true);
+                Some((chosen, defaults))
+            }
+            None => {
+                // What it was sent with and the edit doesn't name stays, for
+                // the migration's `down`.
+                let had = report_default::Entity::find().filter(report_default::Column::ReportId.eq(r.id)).all(db).await?;
+                let named = |d: &report_default::Model| all.iter().any(|(s, k, _)| *s == d.section && *k == d.key);
+                let defaults = had.into_iter().filter(|d| !named(d)).map(|d| (d.section, d.key, d.value)).collect();
+                Some((all, defaults))
+            }
+        },
+        None => None,
+    };
     m.updated_at = Set(now());
 
     let txn = db.begin().await?;
     let r = m.update(&txn).await?;
-    if let Some(s) = new_settings {
-        write_settings(&txn, r.id, s, Vec::new()).await?;
+    if let Some((chosen, defaults)) = new_settings {
+        write_settings(&txn, r.id, chosen, defaults).await?;
         changes.push("settings");
     }
     // Moving a blessed report to another version would leave the blessing pointing elsewhere.

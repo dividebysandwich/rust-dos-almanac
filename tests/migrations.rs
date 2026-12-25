@@ -135,4 +135,42 @@ async fn stored_reports_keep_what_was_chosen() {
     // And again, as after a deployment that was taken back.
     Migrator::up(&db, Some(1)).await.unwrap();
     assert_eq!(flags().await, [true, true, false, false, false]);
+
+    // Once more on what it did already, as after one that was stopped
+    // before it was recorded: nothing moves twice.
+    let after = settings().await;
+    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version LIKE '%_000008_%'").await.unwrap();
+    Migrator::up(&db, Some(1)).await.unwrap();
+    assert_eq!(settings().await, after);
+    assert_eq!(flags().await, [true, true, false, false, false]);
+
+    // A `down` that stopped after it dropped the table goes on.
+    let give_back = "INSERT INTO report_settings SELECT report_id, section, key, value FROM report_defaults";
+    db.execute_unprepared(give_back).await.unwrap();
+    db.execute_unprepared("DROP TABLE report_defaults").await.unwrap();
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert_eq!(settings().await, before);
+}
+
+/// One that stopped before it was recorded runs again, and until then the
+/// dry run doesn't take it for done.
+#[tokio::test]
+async fn a_migration_that_stopped_runs_again() {
+    let db = db::connect("sqlite::memory:").await.unwrap();
+    Migrator::up(&db, Some(8)).await.unwrap();
+    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version LIKE '%_000008_%'").await.unwrap();
+    let listed = dry_run::chosen_settings(&db).await.unwrap();
+    assert!(listed.ends_with("\n0 of 0 reports would change, 0 stay as they are. Nothing was written.\n"), "{listed}");
+    Migrator::up(&db, Some(1)).await.unwrap();
+    assert!(dry_run::chosen_settings(&db).await.unwrap().contains("already"));
+}
+
+/// Before the Windows settings have their new names, no report would seem
+/// to name every setting.
+#[tokio::test]
+async fn the_dry_run_needs_the_earlier_migrations() {
+    let db = db::connect("sqlite::memory:").await.unwrap();
+    Migrator::up(&db, Some(6)).await.unwrap();
+    let error = dry_run::chosen_settings(&db).await.unwrap_err().to_string();
+    assert!(error.contains("m20261220_000007_windows_setting_names") && !error.contains("000008"), "{error}");
 }

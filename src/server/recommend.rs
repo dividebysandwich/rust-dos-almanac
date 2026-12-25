@@ -175,7 +175,7 @@ fn hardware(settings: &[RecommendedSetting], votes: &[Vote]) -> Vec<(String, Str
         let lacks = |v: &Vote| !v.settings.iter().any(|(s, k, _)| s == "emulator" && k == key);
         votes.iter().any(|v| v.chosen_only && lacks(v))
     };
-    let defaults = migration::unchosen::hardware(named("machine"), named("cpu"));
+    let defaults = migration::unchosen::hardware(named("machine"), named("cpu"), named("builtin_windows") == Some("true"));
     let wanted = defaults.into_iter().filter(|(key, _)| named(key).is_none() && at_default(key));
     wanted.filter_map(|(key, value)| Some((key.to_string(), value?.to_string()))).collect()
 }

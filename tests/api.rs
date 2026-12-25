@@ -1027,6 +1027,14 @@ async fn released_rust_dos_versions_get_the_default_hardware_named() {
     assert_eq!(ini(Some("rust-dos/1.8.3"), "fast").await, "[emulator]\nmachine=svga\ncpu=pentium_ii\nmemsize=64\n");
     assert_eq!(ini(Some("rust-dos/1.11.1"), "fast").await, "[emulator]\ncpu=pentium_ii\n");
 
+    // The built-in Windows has 64 MB or more, also where only the game's
+    // platform calls for it.
+    report("win", json!({"cpu": "pentium", "builtin_windows": "true"}), "1.11.1").await;
+    assert_eq!(ini(old, "win").await, "[emulator]\nmachine=svga\ncpu=pentium\nmemsize=64\nbuiltin_windows=true\n");
+    c.post("/api/v1/games", json!({"name": "implied", "version": {"label": "1.0", "platform": "win32"}}), "203.0.113.1").await;
+    report("implied", json!({}), "1.11.1").await;
+    assert_eq!(ini(old, "implied").await, "[emulator]\nmachine=svga\ncpu=486\nmemsize=64\nbuiltin_windows=true\n");
+
     // The website shows what was chosen.
     let page = c.app.clone().oneshot(Request::builder().uri("/games/fast").header("user-agent", "rust-dos/1.11.0").body(Body::empty()).unwrap());
     let page = page.await.unwrap().into_body().collect().await.unwrap().to_bytes();

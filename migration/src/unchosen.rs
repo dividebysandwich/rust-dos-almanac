@@ -112,13 +112,18 @@ fn memory(cpu: &str, toadforce: bool) -> Option<&'static str> {
 }
 
 /// The `machine`, `cpu` and `memsize` that a Rust-DOS runs with when nobody
-/// chose them, given those that somebody did: 1.11.0's defaults, which the
-/// later versions share. 1.8 always had 16 MB, too little for what its
-/// players are told about a game that later versions ran with more.
-pub fn hardware(machine: Option<&str>, cpu: Option<&str>) -> [(&'static str, Option<&'static str>); 3] {
+/// chose them, given what the game's settings say: 1.11.1's defaults, since
+/// the reports ran with those or are answered with them from then on. Where
+/// `windows` (`builtin_windows=true`), that is 64 MB or more. Earlier
+/// versions had less there, and 1.8 always had 16 MB.
+pub fn hardware(machine: Option<&str>, cpu: Option<&str>, windows: bool) -> [(&'static str, Option<&'static str>); 3] {
     let toadforce = machine == Some("svga_toadforce");
     let default_cpu = if toadforce { "pentium_iii" } else { "486" };
-    [("machine", Some("svga")), ("cpu", Some(default_cpu)), ("memsize", memory(cpu.unwrap_or(default_cpu), toadforce))]
+    let memsize = match memory(cpu.unwrap_or(default_cpu), toadforce) {
+        Some("16" | "32") if windows => Some("64"),
+        memsize => memsize,
+    };
+    [("machine", Some("svga")), ("cpu", Some(default_cpu)), ("memsize", memsize)]
 }
 
 /// The default of `key` in a report of `version`, `emulator` giving the

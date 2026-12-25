@@ -221,6 +221,15 @@ only the old names, so the answers of `GET /games/{slug}/config` (JSON and
 the new ones for every other client. A migration renamed the settings of
 the reports stored before.
 
+A Rust-DOS up to 1.11.0 takes a `machine`, `cpu` or `memsize` that a
+recommendation doesn't name from the player's own configuration; later ones
+take the default. So `GET /games/{slug}/config` names these three at their
+default for a client whose version is 1.11.0 or lower, where a report had
+them at the default. `cpu` and `memsize` follow a recommended ToadForce or
+processor. A build made after 1.11.0 that still says 1.11.0 gets them too.
+The website and all other clients get only what was chosen. The answer
+depends on the `User-Agent`, so it has `Cache-Control: no-store`.
+
 `emulator.fps_cap` is Rust-DOS's frame rate cap for whichever card shows the
 picture: `auto` (Rust-DOS's default: 60 for a program that doesn't wait for
 the display's retrace, none for one that does), `off` (`0` is taken as

@@ -604,6 +604,11 @@ pub struct Recommendation {
     /// The version `launch` came from; None for the one the versions agree on.
     #[serde(default)]
     pub launch_version_id: Option<i64>,
+    /// Defaults of the `[emulator]` settings `machine`, `cpu` and `memsize`
+    /// that `settings` leaves out and a report had at the default, for the
+    /// clients of `settings_schema::wants_hardware`.
+    #[serde(skip)]
+    pub hardware: Vec<(String, String)>,
 }
 
 /// One report's notes, as `Recommendation` carries them.

@@ -978,6 +978,88 @@ async fn reports_hold_what_was_chosen_and_vote_for_leaving_the_rest_out() {
     assert_eq!((plain["source"]["kind"].clone(), plain["settings"].clone()), (json!("consensus"), json!([])));
 }
 
+/// A Rust-DOS up to 1.11.0 is told the card, the processor and the memory
+/// that reports had at the default. It would take them from the player's
+/// configuration.
+#[tokio::test]
+async fn released_rust_dos_versions_get_the_default_hardware_named() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let report = async |game: &str, emulator: Value, version: &str| {
+        c.post("/api/v1/games", json!({"name": game}), "203.0.113.1").await;
+        let body = json!({"game": game, "rating": "green", "rust_dos_version": version, "chosen_only": true, "settings": {"emulator": emulator}});
+        let (s, r) = c.post("/api/v1/reports", body, "203.0.113.2").await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        r["id"].as_i64().unwrap()
+    };
+    let get = async |agent: Option<&str>, uri: String| {
+        let (s, answer) = c.call_as(agent, Method::GET, &uri, None, None, "203.0.113.3", None).await;
+        assert_eq!(s, StatusCode::OK, "{answer}");
+        answer
+    };
+    // The `ini` of the JSON answer, which its settings and `format=ini` say
+    // too.
+    let ini = async |agent: Option<&str>, game: &str| {
+        let answer = get(agent, format!("/api/v1/games/{game}/config")).await;
+        let ini = answer["ini"].as_str().unwrap().to_string();
+        let lines: Vec<String> = answer["settings"].as_array().unwrap().iter()
+            .map(|s| format!("{}={}", s["key"].as_str().unwrap(), s["value"].as_str().unwrap())).collect();
+        assert_eq!(ini.lines().filter(|l| l.contains('=')).collect::<Vec<_>>(), lines);
+        assert_eq!(get(agent, format!("/api/v1/games/{game}/config?format=ini")).await, json!(ini));
+        assert!(answer.get("hardware").is_none());
+        ini
+    };
+    let old = Some("rust-dos/1.11.0");
+
+    report("plain", json!({}), "1.11.1").await;
+    assert_eq!(ini(old, "plain").await, "[emulator]\nmachine=svga\ncpu=486\nmemsize=16\n");
+    for agent in [Some("rust-dos/1.11.1"), Some("Mozilla/5.0"), None] {
+        assert_eq!(ini(agent, "plain").await, "", "{agent:?}");
+    }
+
+    // The processor and the memory follow the card, the memory the
+    // processor: 1.8 always had 16 MB.
+    report("toad", json!({"machine": "svga_toadforce"}), "1.11.1").await;
+    assert_eq!(ini(old, "toad").await, "[emulator]\nmachine=svga_toadforce\ncpu=pentium_iii\nmemsize=128\n");
+    report("fast", json!({"cpu": "pentium_ii"}), "1.11.1").await;
+    assert_eq!(ini(Some("rust-dos/1.8.3"), "fast").await, "[emulator]\nmachine=svga\ncpu=pentium_ii\nmemsize=64\n");
+    assert_eq!(ini(Some("rust-dos/1.11.1"), "fast").await, "[emulator]\ncpu=pentium_ii\n");
+
+    // The website shows what was chosen.
+    let page = c.app.clone().oneshot(Request::builder().uri("/games/fast").header("user-agent", "rust-dos/1.11.0").body(Body::empty()).unwrap());
+    let page = page.await.unwrap().into_body().collect().await.unwrap().to_bytes();
+    let page = String::from_utf8_lossy(&page);
+    assert!(page.contains("pentium_ii") && !page.contains("memsize=64"), "{page}");
+
+    // Nobody says what these ran with.
+    c.post("/api/v1/games", json!({"name": "unknown"}), "203.0.113.1").await;
+    assert_eq!(ini(old, "unknown").await, "");
+    c.post("/api/v1/games", json!({"name": "site"}), "203.0.113.1").await;
+    let body = json!({"game": "site", "rating": "green", "settings": {"emulator": {"cycles": "20000"}}});
+    assert_eq!(c.post("/api/v1/reports", body, "203.0.113.4").await.0, StatusCode::OK);
+    assert_eq!(ini(old, "site").await, "[emulator]\ncycles=20000\n");
+
+    // A blessed report too, over what others chose.
+    let blessed = report("blessed", json!({"cpu": "pentium_pro"}), "1.11.1").await;
+    for n in 10..13 {
+        let body = json!({"game": "blessed", "rating": "green", "settings": {"emulator": {"machine": "tandy"}}});
+        assert_eq!(c.post("/api/v1/reports", body, &format!("203.0.113.{n}")).await.0, StatusCode::OK);
+    }
+    let uri = format!("/api/v1/reports/{blessed}/bless");
+    assert_eq!(c.call(Method::POST, &uri, None, Some(&token), "198.51.100.9", None).await.0, StatusCode::OK);
+    assert_eq!(ini(old, "blessed").await, "[emulator]\nmachine=svga\ncpu=pentium_pro\nmemsize=32\n");
+
+    // No cache hands one client's answer to another.
+    let req = Request::builder().uri("/api/v1/games/fast/config").header("user-agent", "rust-dos/1.11.0");
+    let mut req = req.body(Body::empty()).unwrap();
+    req.extensions_mut().insert(ConnectInfo("203.0.113.3:443".parse::<SocketAddr>().unwrap()));
+    let headers = c.app.clone().oneshot(req).await.unwrap().headers().clone();
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(headers.get_all("vary").iter().any(|v| v.to_str().unwrap().to_lowercase().contains("user-agent")));
+}
+
 /// Staff edit a report of a Rust-DOS that named every setting: what they
 /// leave out keeps the default it was sent with, for the migration's
 /// `down`, and a whole list is split as in a new report.

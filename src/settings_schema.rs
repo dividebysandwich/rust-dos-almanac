@@ -431,14 +431,33 @@ pub const WINDOWS_RENAME_VERSION: (u32, u32, u32) = (1, 11, 0);
 /// [`WINDOWS_RENAME_VERSION`], which sends `rust-dos/x.y.z`. Browsers and
 /// other clients get the current names.
 pub fn wants_old_names(user_agent: Option<&str>) -> bool {
-    let Some(version) = user_agent.and_then(|ua| ua.trim().strip_prefix("rust-dos/")) else { return false };
+    client_version(user_agent).is_some_and(|version| version < WINDOWS_RENAME_VERSION)
+}
+
+/// The last Rust-DOS that takes a `machine`, `cpu` or `memsize` which a
+/// recommendation doesn't name from the player's own configuration. Later
+/// ones take the default.
+pub const LAST_WITHOUT_HARDWARE_DEFAULTS: (u32, u32, u32) = (1, 11, 0);
+
+/// Whether the client whose `User-Agent` is `user_agent` needs `machine`,
+/// `cpu` and `memsize` named: a Rust-DOS up to
+/// [`LAST_WITHOUT_HARDWARE_DEFAULTS`], builds made after it that still say
+/// its version included.
+pub fn wants_hardware(user_agent: Option<&str>) -> bool {
+    client_version(user_agent).is_some_and(|version| version <= LAST_WITHOUT_HARDWARE_DEFAULTS)
+}
+
+/// The version of a Rust-DOS from its `User-Agent`, None for browsers and
+/// other clients.
+fn client_version(user_agent: Option<&str>) -> Option<(u32, u32, u32)> {
+    let version = user_agent?.trim().strip_prefix("rust-dos/")?;
     // `1.10.2`, maybe followed by a pre-release or build part, or by more
     // words after a space.
     let version = version.split(|c: char| c.is_whitespace() || c == '-' || c == '+').next().unwrap_or("");
     let mut parts = version.split('.').map(|p| p.parse::<u32>());
     match (parts.next(), parts.next(), parts.next()) {
-        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => (major, minor, patch) < WINDOWS_RENAME_VERSION,
-        _ => false,
+        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => Some((major, minor, patch)),
+        _ => None,
     }
 }
 
@@ -850,6 +869,12 @@ mod tests {
             assert!(!wants_old_names(Some(ua)), "{ua}");
         }
         assert!(!wants_old_names(None));
+        for ua in ["rust-dos/1.8.0", "rust-dos/1.10.2", "rust-dos/1.11.0", "rust-dos/1.11.0-dev"] {
+            assert!(wants_hardware(Some(ua)), "{ua}");
+        }
+        for ua in [Some("rust-dos/1.11.1"), Some("rust-dos/2.0.0"), Some("Mozilla/5.0"), Some("rust-dos/x"), None] {
+            assert!(!wants_hardware(ua), "{ua:?}");
+        }
         assert_eq!(for_client("emulator", "windows_resolution", true), "win32_desktop");
         assert_eq!(for_client("emulator", "builtin_windows", true), "win32");
         assert_eq!(for_client("emulator", "windows_resolution", false), "windows_resolution");

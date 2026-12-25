@@ -167,6 +167,31 @@ fn ini_for(settings: &[RecommendedSetting], launch: Option<&LaunchInfo>, old_nam
     ini
 }
 
+/// The settings of `Recommendation::hardware`. A setting that no report says
+/// anything of isn't one of them: nobody knows what the game ran with.
+fn hardware(settings: &[RecommendedSetting], votes: &[Vote]) -> Vec<(String, String)> {
+    let named = |key: &str| settings.iter().find(|s| s.section == "emulator" && s.key == key).map(|s| s.value.as_str());
+    let at_default = |key: &str| {
+        let lacks = |v: &Vote| !v.settings.iter().any(|(s, k, _)| s == "emulator" && k == key);
+        votes.iter().any(|v| v.chosen_only && lacks(v))
+    };
+    let defaults = migration::unchosen::hardware(named("machine"), named("cpu"));
+    let wanted = defaults.into_iter().filter(|(key, _)| named(key).is_none() && at_default(key));
+    wanted.filter_map(|(key, value)| Some((key.to_string(), value?.to_string()))).collect()
+}
+
+/// `rec` with the hardware that nobody chose named at its default, for a
+/// Rust-DOS that would take it from the player's configuration
+/// (`settings_schema::wants_hardware`).
+pub fn name_hardware(rec: &mut Recommendation) {
+    for (key, value) in std::mem::take(&mut rec.hardware) {
+        let section = "emulator".to_string();
+        rec.settings.push(RecommendedSetting { section, key, value, agree: None, voters: None, implied: false });
+    }
+    rec.settings.sort_by_key(|s| settings_schema::order(&s.section, &s.key));
+    rec.ini = ini_of(&rec.settings, rec.launch.as_ref());
+}
+
 /// `rec` as a Rust-DOS before 1.11.0 reads it
 /// (`settings_schema::wants_old_names`): its settings and its `ini` under
 /// the old names of `settings_schema::WINDOWS_OLD_NAMES`, in the same order.
@@ -296,11 +321,10 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         let Some(b) = blessings.iter().find(|b| b.version_key == key) else { continue };
         // A hidden report's blessing is suspended, not followed.
         let Some(r) = reports.iter().find(|r| r.id == b.report_id) else { continue };
-        let vote = votes_for(db, std::slice::from_ref(r)).await?.pop();
-        let mut settings: Vec<RecommendedSetting> = vote
-            .map(|v| v.settings)
-            .unwrap_or_default()
-            .into_iter()
+        let votes = votes_for(db, std::slice::from_ref(r)).await?;
+        let mut settings: Vec<RecommendedSetting> = votes
+            .iter()
+            .flat_map(|v| v.settings.iter().cloned())
             .map(|(section, key, value)| RecommendedSetting { section, key, value, agree: None, voters: None, implied: false })
             .collect();
         imply_platform(&mut settings, windows);
@@ -315,6 +339,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
             source: RecommendationSource::Blessed { report_id: r.id.into(), blessed_by },
             rating,
             ini: ini_of(&settings, launch.as_ref()),
+            hardware: hardware(&settings, &votes),
             settings,
             notes: notes_of([r]),
             launch,
@@ -327,10 +352,11 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         Some(_) if voting(&for_version) >= MIN_VERSION_REPORTS => (for_version, Scope::Version),
         _ => (reports, Scope::Game),
     };
-    let votes = votes_for(db, &pool).await?;
+    let mut votes = votes_for(db, &pool).await?;
+    votes.retain(|v| weight(v.rating) > 0.0);
     let notes = notes_of(&pool);
     let mut settings = consensus(&votes);
-    let voters = votes.iter().filter(|v| weight(v.rating) > 0.0 && (v.chosen_only || !v.settings.is_empty())).count() as u32;
+    let voters = votes.iter().filter(|v| v.chosen_only || !v.settings.is_empty()).count() as u32;
     imply_platform(&mut settings, windows);
     Ok(Recommendation {
         game: game.slug.clone(),
@@ -339,6 +365,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         source: if voters == 0 { RecommendationSource::None } else { RecommendationSource::Consensus { reports: voters } },
         rating,
         ini: ini_of(&settings, launch.as_ref()),
+        hardware: hardware(&settings, &votes),
         settings,
         notes,
         launch,

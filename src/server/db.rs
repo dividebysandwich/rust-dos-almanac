@@ -23,6 +23,17 @@ pub async fn connect(url: &str) -> Result<DatabaseConnection, DbErr> {
     Database::connect(opt).await
 }
 
+/// `connect` for reading: a statement that writes fails on SQLite, and a
+/// database that isn't there isn't made.
+pub async fn connect_read_only(url: &str) -> Result<DatabaseConnection, DbErr> {
+    let mut opt = ConnectOptions::new(url);
+    opt.sqlx_logging(false);
+    if url.starts_with("sqlite:") {
+        opt.map_sqlx_sqlite_opts(|o| o.read_only(true).create_if_missing(false).busy_timeout(Duration::from_secs(5)));
+    }
+    Database::connect(opt).await
+}
+
 pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     Migrator::up(db, None).await
 }

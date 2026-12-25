@@ -87,8 +87,20 @@ impl MigrationTrait for Migration {
     }
 }
 
-async fn move_defaults(db: &impl ConnectionTrait) -> Result<(), DbErr> {
-    let versions = Query::select().columns([Reports::Id, Reports::RustDosVersion]).from(Reports::Table).to_owned();
+/// What the migration does to a stored report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub report: i32,
+    /// The Rust-DOS version that sent it.
+    pub version: String,
+    /// (section, key, value): what stays, and what was at the default.
+    pub chosen: Vec<(String, String, String)>,
+    pub defaults: Vec<(String, String, String)>,
+}
+
+/// The reports that the migration changes, in the order of their ids. Reads
+/// only.
+pub async fn plan(db: &impl ConnectionTrait) -> Result<Vec<Change>, DbErr> {
     let mut settings: BTreeMap<i32, Vec<(String, String, String)>> = BTreeMap::new();
     let stored = Query::select()
         .columns([ReportSettings::ReportId, ReportSettings::Section, ReportSettings::Key, ReportSettings::Value])
@@ -99,18 +111,30 @@ async fn move_defaults(db: &impl ConnectionTrait) -> Result<(), DbErr> {
         let setting = (text("section")?, text("key")?, text("value")?);
         settings.entry(row.try_get("", "report_id")?).or_default().push(setting);
     }
-    for row in db.query_all(&versions).await? {
-        let id: i32 = row.try_get("", "id")?;
+    let reports = Query::select()
+        .columns([Reports::Id, Reports::RustDosVersion])
+        .from(Reports::Table)
+        .order_by(Reports::Id, Order::Asc)
+        .to_owned();
+    let mut changes = Vec::new();
+    for row in db.query_all(&reports).await? {
+        let report: i32 = row.try_get("", "id")?;
         let version: Option<String> = row.try_get("", "rust_dos_version")?;
-        let settings = settings.remove(&id).unwrap_or_default();
+        let settings = settings.remove(&report).unwrap_or_default();
         let Some(defaults) = unchosen(version.as_deref(), &settings) else { continue };
-        for (section, key, value) in settings {
-            if !defaults.contains(&(section.clone(), key.clone())) {
-                continue;
-            }
+        let is_default = |(section, key, _): &(String, String, String)| defaults.iter().any(|(s, k)| s == section && k == key);
+        let (defaults, chosen) = settings.into_iter().partition(is_default);
+        changes.push(Change { report, version: version.unwrap_or_default(), chosen, defaults });
+    }
+    Ok(changes)
+}
+
+async fn move_defaults(db: &impl ConnectionTrait) -> Result<(), DbErr> {
+    for Change { report, defaults, .. } in plan(db).await? {
+        for (section, key, value) in defaults {
             let this = Query::delete()
                 .from_table(ReportSettings::Table)
-                .and_where(Expr::col(ReportSettings::ReportId).eq(id))
+                .and_where(Expr::col(ReportSettings::ReportId).eq(report))
                 .and_where(Expr::col(ReportSettings::Section).eq(section.as_str()))
                 .and_where(Expr::col(ReportSettings::Key).eq(key.as_str()))
                 .to_owned();
@@ -118,14 +142,14 @@ async fn move_defaults(db: &impl ConnectionTrait) -> Result<(), DbErr> {
             let keep = Query::insert()
                 .into_table(ReportDefaults::Table)
                 .columns([ReportDefaults::ReportId, ReportDefaults::Section, ReportDefaults::Key, ReportDefaults::Value])
-                .values_panic([id.into(), section.into(), key.into(), value.into()])
+                .values_panic([report.into(), section.into(), key.into(), value.into()])
                 .to_owned();
             db.execute(&keep).await?;
         }
         let flag = Query::update()
             .table(Reports::Table)
             .value(Reports::ChosenOnly, true)
-            .and_where(Expr::col(Reports::Id).eq(id))
+            .and_where(Expr::col(Reports::Id).eq(report))
             .to_owned();
         db.execute(&flag).await?;
     }

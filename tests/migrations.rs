@@ -2,7 +2,7 @@
 //! database.
 
 use migration::{Migrator, MigratorTrait};
-use rust_dos_almanac::server::db;
+use rust_dos_almanac::server::{db, dry_run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 
 async fn settings(db: &DatabaseConnection) -> Vec<String> {
@@ -98,7 +98,18 @@ async fn stored_reports_keep_what_was_chosen() {
     };
     let before = settings(&db).await;
 
+    // The dry run lists it and leaves the rows alone.
+    let game = "INSERT INTO games (id, slug, name, search_text, created_at, updated_at) VALUES (1, 'mayday', 'Mayday', 'mayday', 1, 1)";
+    db.execute_unprepared(game).await.unwrap();
+    let listed = dry_run::chosen_settings(&db).await.unwrap();
+    assert!(listed.contains("report 1 of mayday (green, Rust-DOS 1.11.0)\n  keeps emulator.cycles=10000\n  takes out "), "{listed}");
+    assert!(listed.contains("report 2 of mayday (green, Rust-DOS 1.9.2)\n  keeps nothing\n"), "{listed}");
+    assert!(listed.contains("  sound.opl=opl3 1\n") && !listed.contains("report 3"), "{listed}");
+    assert!(listed.ends_with("\n2 of 5 reports would change, 3 stay as they are. Nothing was written.\n"), "{listed}");
+    assert_eq!(settings(&db).await, before);
+
     Migrator::up(&db, Some(1)).await.unwrap();
+    assert!(dry_run::chosen_settings(&db).await.unwrap().contains("already"));
     assert_eq!(flags().await, [true, true, false, false, false]);
     assert_eq!((count("report_settings", 1).await, count("report_defaults", 1).await), (1, 45));
     assert_eq!((count("report_settings", 2).await, count("report_defaults", 2).await), (0, 42));

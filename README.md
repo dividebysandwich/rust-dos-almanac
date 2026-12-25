@@ -55,7 +55,10 @@ Otherwise, anyone reaching the server directly could fake an address and dodge
 the limits. Client addresses are never stored, only an HMAC pseudonym, which
 lets moderators hide everything from one source.
 
-Other commands: `migrate`, `set-password <user>`.
+Other commands: `migrate`, `set-password <user>`. `migrate --dry-run` lists
+what the migration to chosen settings would change in the stored reports,
+with what each keeps and what is taken out. It opens the database for
+reading only, so it can run beside the server that is to be updated.
 
 ## API (`/api/v1`)
 

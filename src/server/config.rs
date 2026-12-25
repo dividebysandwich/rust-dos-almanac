@@ -42,7 +42,12 @@ pub enum Command {
     /// Run the web server (the default).
     Serve,
     /// Apply database migrations and exit.
-    Migrate,
+    Migrate {
+        /// Only list what the migration to chosen settings would change in
+        /// the stored reports. Writes nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Create a staff account. The password is read from the terminal, or from stdin when piped.
     CreateUser {
         username: String,

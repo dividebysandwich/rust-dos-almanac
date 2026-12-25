@@ -7,7 +7,7 @@ mod m20261116_000004_version_keys;
 mod m20261206_000005_launch;
 mod m20261220_000006_report_game_fixes;
 mod m20261220_000007_windows_setting_names;
-mod m20261225_000008_chosen_settings;
+pub mod m20261225_000008_chosen_settings;
 pub mod unchosen;
 
 pub struct Migrator;

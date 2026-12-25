@@ -3,6 +3,7 @@ pub mod auth;
 pub mod client_ip;
 pub mod config;
 pub mod db;
+pub mod dry_run;
 pub mod entities;
 pub mod error;
 pub mod ratelimit;
@@ -86,7 +87,11 @@ pub async fn run() -> anyhow::Result<()> {
         .init();
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Serve) {
-        Command::Migrate => {
+        Command::Migrate { dry_run: true } => {
+            let db = db::connect_read_only(&cli.config.database_url).await?;
+            print!("{}", dry_run::chosen_settings(&db).await?);
+        }
+        Command::Migrate { dry_run: false } => {
             let db = db::connect(&cli.config.database_url).await?;
             db::migrate(&db).await?;
             println!("database is up to date");

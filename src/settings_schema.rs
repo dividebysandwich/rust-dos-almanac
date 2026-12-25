@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -57,7 +57,7 @@ impl SettingDef {
     /// Which of [`GROUPS`] the form shows it in.
     pub fn group(&self) -> &'static str {
         match (self.section, self.key) {
-            ("emulator", "builtin_windows" | "windows_version" | "windows_color_depth" | "windows_resolution" | "windows_locale" | "windows_shims") => "windows",
+            ("emulator", "builtin_windows" | "windows_version" | "windows_color_depth" | "windows_resolution" | "windows_locale" | "windows_shims" | "window_timers") => "windows",
             ("emulator", _) => "machine",
             ("sound", _) => "sound",
             _ => "input",
@@ -202,6 +202,11 @@ const WIN32_MODES: &[&str] = &["auto", "true", "false"];
 /// `rust-dos/src/win32/shims/mod.rs`), none by default.
 const WINDOWS_SHIMS: &[&str] = &["none", "win31", "win32s"];
 
+/// How often a window timer (SetTimer) of the built-in Windows comes
+/// (`window_timers`): every 55 ms at most, as on Windows 98 and by
+/// default, or up to 100 times a second, as in Rust-DOS 1.11 and before.
+const WINDOW_TIMERS: &[&str] = &["win98", "fast"];
+
 /// The other spellings of a yes or no that Rust-DOS's `parse_bool` takes,
 /// for a choice whose values include `true` and `false`.
 const BOOL_ALIASES: &[(&str, &str)] = &[("on", "true"), ("yes", "true"), ("1", "true"), ("off", "false"), ("no", "false"), ("0", "false")];
@@ -295,6 +300,7 @@ pub static SETTINGS: &[SettingDef] = &[
     SettingDef { section: "emulator", key: "windows_resolution", label: "Windows resolution", domain: Domain::Choice(&["640x480", "800x600", "1024x768"], &[]) },
     SettingDef { section: "emulator", key: "windows_locale", label: "Windows locale", domain: Domain::Locale(WIN32_LOCALES) },
     SettingDef { section: "emulator", key: "windows_shims", label: "Windows shims", domain: Domain::Choice(WINDOWS_SHIMS, &[]) },
+    SettingDef { section: "emulator", key: "window_timers", label: "Window timers", domain: Domain::Choice(WINDOW_TIMERS, &[]) },
     SettingDef { section: "emulator", key: "fps_cap", label: "Frame rate cap", domain: Domain::FpsCap },
     SettingDef { section: "emulator", key: "voodoo", label: "3dfx Voodoo", domain: Domain::Bool },
     SettingDef { section: "emulator", key: "voodoo_model", label: "Voodoo model", domain: Domain::Choice(&["voodoo1", "voodoo2"], &[("voodoo", "voodoo1"), ("1", "voodoo1"), ("2", "voodoo2")]) },
@@ -571,7 +577,7 @@ pub fn warnings(settings: &[(String, String, String)]) -> Vec<String> {
     // Only `false` keeps the built-in Windows from running: `auto`, and no
     // `builtin_windows` line (whose default is `auto`), start it for a Windows program.
     if get("builtin_windows") == Some("false") {
-        for key in ["windows_version", "windows_color_depth", "windows_resolution", "windows_locale", "windows_shims"] {
+        for key in ["windows_version", "windows_color_depth", "windows_resolution", "windows_locale", "windows_shims", "window_timers"] {
             if get(key).is_some() {
                 out.push(format!("{key} has no effect with builtin_windows=false"));
             }
@@ -754,7 +760,7 @@ mod tests {
                     ("machine", "svga_toadforce"), ("cpu", "pentium_ii"), ("core", "auto"), ("fpu", "exact"),
                     ("cycles", "auto"), ("memsize", "64"), ("ems", "true"), ("umb", "true"), ("dpmi", "true"),
                     ("dos_high", "true"), ("dos_version", "7.10"), ("builtin_windows", "auto"), ("windows_version", "98se"),
-                    ("windows_color_depth", "16"), ("windows_resolution", "800x600"), ("windows_locale", "en-US"), ("windows_shims", "none"),
+                    ("windows_color_depth", "16"), ("windows_resolution", "800x600"), ("windows_locale", "en-US"), ("windows_shims", "none"), ("window_timers", "win98"),
                     ("voodoo", "false"),
                     ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("composite", "auto"),
                     ("monochrome", "off"), ("hard_disk_speed", "fast"), ("floppy_disk_speed", "fast"), ("fps_cap", "auto"),
@@ -776,7 +782,7 @@ mod tests {
             .map(|(section, keys)| (section.to_string(), keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
             .collect();
         let out = normalize_all(&input).unwrap();
-        assert_eq!(out.len(), 46, "Rust-DOS's KEYS has 46");
+        assert_eq!(out.len(), 47, "Rust-DOS's KEYS has 47");
         for (section, keys) in sent {
             for (key, value) in *keys {
                 assert!(out.iter().any(|(s, k, v)| s == section && k == key && v == value), "{section}.{key}={value}");
@@ -902,6 +908,7 @@ mod tests {
             ],
         ),
         ("emulator", "windows_shims", &["none", "win31", "win32s", "WIN31", "Win32s"]),
+        ("emulator", "window_timers", &["win98", "fast", "WIN98", "Fast"]),
         ("emulator", "voodoo", BOOL),
         ("emulator", "voodoo_model", &["voodoo1", "voodoo", "1", "voodoo2", "2"]),
         ("emulator", "voodoo_memory", &["4", "4mb", "8", "8mb", "12", "12mb"]),
@@ -945,7 +952,7 @@ mod tests {
     /// taken here, so a report from any setup Rust-DOS runs is accepted.
     #[test]
     fn takes_every_value_rust_dos_takes() {
-        assert_eq!(RUST_DOS_TAKES.len(), 46, "Rust-DOS's KEYS has 46");
+        assert_eq!(RUST_DOS_TAKES.len(), 47, "Rust-DOS's KEYS has 47");
         assert_eq!(RUST_DOS_TAKES.len(), SETTINGS.len());
         for def in SETTINGS {
             assert!(RUST_DOS_TAKES.iter().any(|(s, k, _)| *s == def.section && *k == def.key), "{} isn't in RUST_DOS_TAKES", def.id());
@@ -1084,7 +1091,7 @@ mod tests {
             assert!(GROUPS.iter().any(|(id, _)| *id == d.group()), "{}", d.id());
         }
         // Every setting of the built-in Windows shows with the others.
-        for d in SETTINGS.iter().filter(|d| d.key == "builtin_windows" || d.key.starts_with("windows_")) {
+        for d in SETTINGS.iter().filter(|d| d.key == "builtin_windows" || d.key.starts_with("window")) {
             assert_eq!(d.group(), "windows", "{}", d.id());
         }
         assert_eq!(find("emulator", "windows_shims").unwrap().group(), "windows");

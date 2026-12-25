@@ -87,11 +87,15 @@ pub async fn run() -> anyhow::Result<()> {
         .init();
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Serve) {
-        Command::Migrate { dry_run: true } => {
+        Command::Migrate { dry_run: true, .. } => {
             let db = db::connect_read_only(&cli.config.database_url).await?;
             print!("{}", dry_run::chosen_settings(&db).await?);
         }
-        Command::Migrate { dry_run: false } => {
+        Command::Migrate { undo: true, .. } => {
+            let db = db::connect(&cli.config.database_url).await?;
+            println!("{}", dry_run::undo_chosen_settings(&db).await?);
+        }
+        Command::Migrate { dry_run: false, undo: false } => {
             let db = db::connect(&cli.config.database_url).await?;
             db::migrate(&db).await?;
             println!("database is up to date");

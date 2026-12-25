@@ -1,5 +1,5 @@
 //! `migrate --dry-run`: what the migration to chosen settings would do to
-//! the stored reports, before it runs.
+//! the stored reports, before it runs. `migrate --undo` takes it back.
 
 use migration::m20261225_000008_chosen_settings::{self as chosen, plan};
 use migration::{MigrationName, Migrator, MigratorTrait};
@@ -57,4 +57,15 @@ pub async fn chosen_settings(db: &DatabaseConnection) -> Result<String, DbErr> {
     let others = games.len().saturating_sub(changes.len());
     let _ = writeln!(out, "\n{} of {} reports would change, {others} stay as they are. Nothing was written.", changes.len(), games.len());
     Ok(out)
+}
+
+/// Take the migration back, if it is the last one that the database has.
+pub async fn undo_chosen_settings(db: &DatabaseConnection) -> Result<&'static str, DbErr> {
+    let this = chosen::Migration.name().to_string();
+    let applied = Migrator::get_applied_migrations(db).await?;
+    if applied.last().is_none_or(|m| m.name() != this) {
+        return Ok("The migration to chosen settings isn't the database's last one: nothing was changed.");
+    }
+    Migrator::down(db, Some(1)).await?;
+    Ok("The migration to chosen settings is taken back. Starting this almanac does it again.")
 }

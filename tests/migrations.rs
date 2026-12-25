@@ -130,7 +130,7 @@ async fn stored_reports_keep_what_was_chosen() {
     }
     assert!(settings().await.contains(&"1 emulator.cycles=10000".to_string()));
 
-    Migrator::down(&db, Some(1)).await.unwrap();
+    assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("taken back"));
     assert_eq!(settings().await, before);
     // And again, as after a deployment that was taken back.
     Migrator::up(&db, Some(1)).await.unwrap();

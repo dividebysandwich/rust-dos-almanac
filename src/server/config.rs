@@ -47,6 +47,11 @@ pub enum Command {
         /// the stored reports. Writes nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Take the migration to chosen settings back: the stored reports get
+        /// the values it took out, and an earlier almanac can use the
+        /// database again.
+        #[arg(long, conflicts_with = "dry_run")]
+        undo: bool,
     },
     /// Create a staff account. The password is read from the terminal, or from stdin when piped.
     CreateUser {

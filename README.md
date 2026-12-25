@@ -142,7 +142,7 @@ that release's version: of the settings that came later, it loses those at
 their default too. The values taken out stay in the table
 `report_defaults`, also when staff edit the report, but for the settings
 that the edit names. A migration did the same for the reports stored
-before, and undoing it (`Migrator::down`, which no command runs) puts them
+before, and undoing it (`migrate --undo`) puts them
 back.
 
 Versions keep how Rust-DOS starts them, for its `[launch]` section: the

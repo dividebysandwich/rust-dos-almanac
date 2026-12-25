@@ -124,7 +124,10 @@ fn default_of<'a>(
         "cpu" if version < V1_9_0 => Some("486"),
         "cpu" => Some(if toadforce() { "pentium_iii" } else { "486" }),
         "memsize" if version < V1_9_0 => Some("16"),
-        "memsize" => memory(emulator("cpu")?, toadforce()),
+        "memsize" => {
+            let unset = if toadforce() { "pentium_iii" } else { "486" };
+            memory(emulator("cpu").unwrap_or(unset), toadforce())
+        }
         "builtin_windows" => Some(if version < V1_10_2 { "false" } else { "auto" }),
         "windows_resolution" if version < V1_10_2 => Some("640x480"),
         "windows_resolution" if version == V1_10_2 && emulator("windows_version") == Some("95") => Some("640x480"),
@@ -134,11 +137,16 @@ fn default_of<'a>(
     }
 }
 
+/// `[emulator]` settings that have no value until somebody chooses one.
+const UNSET: [&str; 3] = ["cpu", "memsize", "windows_resolution"];
+
 /// The settings (section, key) of a report that its Rust-DOS had at their
 /// default. `settings` are the report's, normalised and under their
 /// current names. None for a report that doesn't say: of no version, or of
 /// one not listed here, or without some setting that its version sends,
-/// so that somebody wrote it by hand.
+/// so that somebody wrote it by hand. A configuration file that Rust-DOS
+/// saved, which the website takes, has no line for a processor, memory or
+/// Windows resolution that nobody chose (`UNSET`).
 pub fn unchosen(version: Option<&str>, settings: &[(String, String, String)]) -> Option<Vec<(String, String)>> {
     let version = release(version?)?;
     let value = |section: &str, key: &str| {
@@ -148,7 +156,12 @@ pub fn unchosen(version: Option<&str>, settings: &[(String, String, String)]) ->
     let mut out = Vec::new();
     for sent in SENT.iter().filter(|sent| sent.2 <= version) {
         let (section, key, ..) = *sent;
-        let reported = value(section, key)?;
+        let Some(reported) = value(section, key) else {
+            if UNSET.contains(&key) {
+                continue;
+            }
+            return None;
+        };
         if default_of(version, sent, |key| value("emulator", key)) == Some(reported) {
             out.push((section.to_string(), key.to_string()));
         }
@@ -209,6 +222,16 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_file_without_a_processor_is_whole() {
+        let mut settings = with(all_defaults("1.11.0").unwrap(), &[("cycles", "10000")]);
+        settings.retain(|(_, key, _)| !UNSET.contains(&key.as_str()));
+        let out = unchosen(Some("1.11.0"), &settings).unwrap();
+        assert_eq!(out.len(), settings.len() - 1);
+        settings.retain(|(_, key, _)| key != "opl");
+        assert_eq!(unchosen(Some("1.11.0"), &settings), None);
+    }
+
+    #[test]
     fn a_report_of_the_defaults_chose_nothing() {
         for version in versions() {
             assert!(chosen(&version, &[]).is_empty(), "{version}");
@@ -253,7 +276,9 @@ mod tests {
         }
         for missing in 0..all.len() {
             let mut some = all.clone();
-            some.remove(missing);
+            if UNSET.contains(&some.remove(missing).1.as_str()) {
+                continue;
+            }
             assert_eq!(unchosen(Some("1.11.0"), &some), None);
         }
         assert_eq!(unchosen(Some("1.11.0"), &[]), None);

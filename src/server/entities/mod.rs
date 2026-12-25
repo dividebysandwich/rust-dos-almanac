@@ -5,6 +5,7 @@ pub mod game;
 pub mod game_version;
 pub mod moderation_log;
 pub mod report;
+pub mod report_default;
 pub mod report_setting;
 pub mod server_secret;
 pub mod session;

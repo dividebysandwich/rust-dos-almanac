@@ -914,3 +914,203 @@ async fn reports_name_their_game_fixes() {
     let (_, r) = patch(json!({"game_fixes": []})).await;
     assert_eq!(r["game_fixes"], json!([]), "cleared");
 }
+
+#[tokio::test]
+async fn reports_hold_what_was_chosen_and_vote_for_leaving_the_rest_out() {
+    let (c, _) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "Mayday"}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let config = async || c.get("/api/v1/games/mayday/config").await.1;
+    let post = async |body: Value, peer: &str| {
+        let (s, r) = c.post("/api/v1/reports", body, peer).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        r
+    };
+
+    // A report of 1.11.0 names every setting, under any spelling.
+    let mut all = serde_json::Map::new();
+    for (section, key, value) in migration::unchosen::all_defaults("1.11.0").unwrap() {
+        let value = if key == "ems" { "on".to_string() } else { value };
+        all.entry(section).or_insert_with(|| json!({}))[key] = json!(value);
+    }
+    let mut old = json!({"game": "mayday", "rating": "green", "rust_dos_version": "1.11.0", "settings": all});
+    old["settings"]["emulator"]["cycles"] = json!("20000");
+    let key = "0f3e5a1c-7b2d-4e8f-9a6b-1c2d3e4f5a6b";
+    old["key"] = json!(key);
+    let r = post(old.clone(), "203.0.113.2").await;
+    assert_eq!(r["chosen_only"], true);
+    assert_eq!(r["settings"], json!([{"section": "emulator", "key": "cycles", "value": "20000"}]));
+    assert_eq!(config().await["ini"], "[emulator]\ncycles=20000\n");
+
+    // With one setting missing it doesn't say what was chosen, and its key
+    // replaces the one before.
+    old["settings"]["emulator"].as_object_mut().unwrap().remove("core");
+    let r = post(old, "203.0.113.2").await;
+    assert_eq!((r["replaced"].clone(), r["chosen_only"].clone()), (json!(true), Value::Null));
+    assert_eq!(r["settings"].as_array().unwrap().len(), 45);
+    let settings = json!({"emulator": {"cycles": "20000", "core": "default", "cpu": ""}});
+    let r = post(json!({"game": "mayday", "rating": "green", "key": key, "settings": settings}), "203.0.113.2").await;
+    assert_eq!(r["settings"].as_array().unwrap().len(), 1, "{r}");
+
+    // Reports from the website have no vote on what they leave out.
+    for n in 10..13 {
+        let settings = json!({"sound": {"sbtype": "sb16"}});
+        post(json!({"game": "mayday", "rating": "green", "settings": settings}), &format!("203.0.113.{n}")).await;
+    }
+    assert_eq!(config().await["ini"], "[emulator]\ncycles=20000\n\n[sound]\nsbtype=sb16\n");
+
+    // Ten that ran at the default outvote the one with `cycles`, and a value
+    // that equals a default is as good as any other.
+    for n in 20..30 {
+        let settings = json!({"sound": {"sbtype": "sb16"}});
+        let body = json!({"game": "mayday", "rating": "green", "rust_dos_version": "1.11.1", "chosen_only": true, "settings": settings});
+        let r = post(body, &format!("203.0.113.{n}")).await;
+        assert_eq!((r["chosen_only"].clone(), r["settings"].as_array().unwrap().len()), (json!(true), 1));
+    }
+    let answer = config().await;
+    assert_eq!(answer["ini"], "[sound]\nsbtype=sb16\n");
+    assert_eq!(setting(&answer, "sbtype")["agree"], 13);
+
+    // A game that needs nothing still has a consensus.
+    c.post("/api/v1/games", json!({"name": "Plain"}), "203.0.113.1").await;
+    post(json!({"game": "plain", "rating": "green", "chosen_only": true}), "203.0.113.40").await;
+    let (_, plain) = c.get("/api/v1/games/plain/config").await;
+    assert_eq!((plain["source"]["kind"].clone(), plain["settings"].clone()), (json!("consensus"), json!([])));
+}
+
+/// A Rust-DOS up to 1.11.0 is told the card, the processor and the memory
+/// that reports had at the default. It would take them from the player's
+/// configuration.
+#[tokio::test]
+async fn released_rust_dos_versions_get_the_default_hardware_named() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let report = async |game: &str, emulator: Value, version: &str| {
+        // Each game and its report from an address of its own, for the
+        // rate limit.
+        let peer = format!("198.51.100.{}", 20 + game.len() + usize::from(game.as_bytes()[0] - b'a') * 4);
+        c.post("/api/v1/games", json!({"name": game}), &peer).await;
+        let body = json!({"game": game, "rating": "green", "rust_dos_version": version, "chosen_only": true, "settings": {"emulator": emulator}});
+        let (s, r) = c.post("/api/v1/reports", body, &peer).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        r["id"].as_i64().unwrap()
+    };
+    let get = async |agent: Option<&str>, uri: String| {
+        let (s, answer) = c.call_as(agent, Method::GET, &uri, None, None, "203.0.113.3", None).await;
+        assert_eq!(s, StatusCode::OK, "{answer}");
+        answer
+    };
+    // The `ini` of the JSON answer, which its settings and `format=ini` say
+    // too.
+    let ini = async |agent: Option<&str>, game: &str| {
+        let answer = get(agent, format!("/api/v1/games/{game}/config")).await;
+        let ini = answer["ini"].as_str().unwrap().to_string();
+        let lines: Vec<String> = answer["settings"].as_array().unwrap().iter()
+            .map(|s| format!("{}={}", s["key"].as_str().unwrap(), s["value"].as_str().unwrap())).collect();
+        assert_eq!(ini.lines().filter(|l| l.contains('=')).collect::<Vec<_>>(), lines);
+        assert_eq!(get(agent, format!("/api/v1/games/{game}/config?format=ini")).await, json!(ini));
+        assert!(answer.get("hardware").is_none());
+        ini
+    };
+    let old = Some("rust-dos/1.11.0");
+
+    report("plain", json!({}), "1.11.1").await;
+    assert_eq!(ini(old, "plain").await, "[emulator]\nmachine=svga\ncpu=486\nmemsize=16\n");
+    for agent in [Some("rust-dos/1.11.1"), Some("Mozilla/5.0"), None] {
+        assert_eq!(ini(agent, "plain").await, "", "{agent:?}");
+    }
+
+    // The processor and the memory follow the card, the memory the
+    // processor: 1.8 always had 16 MB.
+    report("toad", json!({"machine": "svga_toadforce"}), "1.11.1").await;
+    assert_eq!(ini(old, "toad").await, "[emulator]\nmachine=svga_toadforce\ncpu=pentium_iii\nmemsize=128\n");
+    report("fast", json!({"cpu": "pentium_ii"}), "1.11.1").await;
+    assert_eq!(ini(Some("rust-dos/1.8.3"), "fast").await, "[emulator]\nmachine=svga\ncpu=pentium_ii\nmemsize=64\n");
+    assert_eq!(ini(Some("rust-dos/1.11.1"), "fast").await, "[emulator]\ncpu=pentium_ii\n");
+
+    // The built-in Windows has 64 MB or more, also where only the game's
+    // platform calls for it.
+    report("win", json!({"cpu": "pentium", "builtin_windows": "true"}), "1.11.1").await;
+    assert_eq!(ini(old, "win").await, "[emulator]\nmachine=svga\ncpu=pentium\nmemsize=64\nbuiltin_windows=true\n");
+    c.post("/api/v1/games", json!({"name": "implied", "version": {"label": "1.0", "platform": "win32"}}), "203.0.113.51").await;
+    report("implied", json!({}), "1.11.1").await;
+    assert_eq!(ini(old, "implied").await, "[emulator]\nmachine=svga\ncpu=486\nmemsize=64\nbuiltin_windows=true\n");
+
+    // The website shows what was chosen.
+    let page = c.app.clone().oneshot(Request::builder().uri("/games/fast").header("user-agent", "rust-dos/1.11.0").body(Body::empty()).unwrap());
+    let page = page.await.unwrap().into_body().collect().await.unwrap().to_bytes();
+    let page = String::from_utf8_lossy(&page);
+    assert!(page.contains("pentium_ii") && !page.contains("memsize=64"), "{page}");
+
+    // Nobody says what these ran with.
+    c.post("/api/v1/games", json!({"name": "unknown"}), "203.0.113.52").await;
+    assert_eq!(ini(old, "unknown").await, "");
+    c.post("/api/v1/games", json!({"name": "site"}), "203.0.113.53").await;
+    let body = json!({"game": "site", "rating": "green", "settings": {"emulator": {"cycles": "20000"}}});
+    assert_eq!(c.post("/api/v1/reports", body, "203.0.113.4").await.0, StatusCode::OK);
+    assert_eq!(ini(old, "site").await, "[emulator]\ncycles=20000\n");
+
+    // A blessed report too, over what others chose.
+    let blessed = report("blessed", json!({"cpu": "pentium_pro"}), "1.11.1").await;
+    for n in 10..13 {
+        let body = json!({"game": "blessed", "rating": "green", "settings": {"emulator": {"machine": "tandy"}}});
+        assert_eq!(c.post("/api/v1/reports", body, &format!("203.0.113.{n}")).await.0, StatusCode::OK);
+    }
+    let uri = format!("/api/v1/reports/{blessed}/bless");
+    assert_eq!(c.call(Method::POST, &uri, None, Some(&token), "198.51.100.9", None).await.0, StatusCode::OK);
+    assert_eq!(ini(old, "blessed").await, "[emulator]\nmachine=svga\ncpu=pentium_pro\nmemsize=32\n");
+
+    // No cache hands one client's answer to another.
+    let req = Request::builder().uri("/api/v1/games/fast/config").header("user-agent", "rust-dos/1.11.0");
+    let mut req = req.body(Body::empty()).unwrap();
+    req.extensions_mut().insert(ConnectInfo("203.0.113.3:443".parse::<SocketAddr>().unwrap()));
+    let headers = c.app.clone().oneshot(req).await.unwrap().headers().clone();
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(headers.get_all("vary").iter().any(|v| v.to_str().unwrap().to_lowercase().contains("user-agent")));
+}
+
+/// Staff edit a report of a Rust-DOS that named every setting: what they
+/// leave out keeps the default it was sent with, for the migration's
+/// `down`, and a whole list is split as in a new report.
+#[tokio::test]
+async fn an_edit_keeps_the_defaults_a_report_was_sent_with() {
+    use rust_dos_almanac::server::entities::report_default;
+    use sea_orm::EntityTrait;
+
+    let (c, state) = Client::new().await;
+    c.post("/api/v1/games", json!({"name": "Mayday"}), "203.0.113.1").await;
+    let mut all = serde_json::Map::new();
+    for (section, key, value) in migration::unchosen::all_defaults("1.11.0").unwrap() {
+        all.entry(section).or_insert_with(|| json!({}))[key] = json!(value);
+    }
+    all["emulator"]["cycles"] = json!("20000");
+    let report = json!({"game": "mayday", "rating": "green", "rust_dos_version": "1.11.0", "settings": all.clone()});
+    let (s, sent) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{sent}");
+    let defaults = async || {
+        let rows = report_default::Entity::find().all(&state.db).await.unwrap();
+        rows.into_iter().map(|d| d.key).collect::<Vec<_>>()
+    };
+    assert_eq!(defaults().await.len(), 45);
+
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/reports/{}", sent["id"]);
+    let patch = async |settings: Value| {
+        let body = json!({"settings": settings});
+        let (s, r) = c.call(Method::PATCH, &uri, Some(body), Some(&token), "198.51.100.9", None).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        r
+    };
+    let r = patch(json!({"emulator": {"cycles": "30000", "cpu": "386"}})).await;
+    assert_eq!((r["settings"].as_array().unwrap().len(), r["chosen_only"].clone()), (2, json!(true)));
+    let kept = defaults().await;
+    assert!(kept.len() == 44 && !kept.contains(&"cpu".to_string()), "{kept:?}");
+
+    let r = patch(Value::Object(all)).await;
+    assert_eq!(r["settings"], json!([{"section": "emulator", "key": "cycles", "value": "20000"}]));
+    assert_eq!((r["chosen_only"].clone(), defaults().await.len()), (json!(true), 45));
+}

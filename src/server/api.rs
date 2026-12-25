@@ -62,6 +62,19 @@ impl<S: Send + Sync> FromRequestParts<S> for OldNames {
     }
 }
 
+/// Whether the client is a Rust-DOS that needs the hardware named
+/// (`settings_schema::wants_hardware`), from its `User-Agent`.
+struct NameHardware(bool);
+
+impl<S: Send + Sync> FromRequestParts<S> for NameHardware {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> std::result::Result<Self, Self::Rejection> {
+        let agent = parts.headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
+        Ok(NameHardware(crate::settings_schema::wants_hardware(agent)))
+    }
+}
+
 /// `report` as the client reads it.
 fn for_client(mut report: ReportInfo, old: &OldNames) -> ReportInfo {
     if old.0 {
@@ -128,20 +141,34 @@ struct ConfigQuery {
 }
 
 /// The recommended settings, as JSON or (`format=ini`) as a config fragment.
-async fn config(State(s): State<AppState>, actor: Actor, old: OldNames, Path(slug): Path<String>, Query(q): Query<ConfigQuery>) -> Result<Response> {
+/// It depends on the client's `User-Agent`, so no cache may keep it.
+async fn config(
+    State(s): State<AppState>,
+    actor: Actor,
+    old: OldNames,
+    hardware: NameHardware,
+    Path(slug): Path<String>,
+    Query(q): Query<ConfigQuery>,
+) -> Result<Response> {
     let mut rec = reports::recommendation(&s.db, &actor, &slug, q.version).await?;
+    if hardware.0 {
+        recommend::name_hardware(&mut rec);
+    }
     if old.0 {
         recommend::for_old_client(&mut rec);
     }
-    match q.format.as_deref() {
-        None | Some("json") => Ok(Json(rec).into_response()),
+    let mut res = match q.format.as_deref() {
+        None | Some("json") => Json(rec).into_response(),
         Some("ini") => {
             let mut res = rec.ini.into_response();
             res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
-            Ok(res)
+            res
         }
-        Some(_) => Err(Error::invalid("format is json or ini")),
-    }
+        Some(_) => return Err(Error::invalid("format is json or ini")),
+    };
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res.headers_mut().insert(header::VARY, HeaderValue::from_static("user-agent"));
+    Ok(res)
 }
 
 async fn add_version(State(s): State<AppState>, actor: Actor, Path(slug): Path<String>, Json(v): Json<NewVersion>) -> Result<Json<VersionInfo>> {

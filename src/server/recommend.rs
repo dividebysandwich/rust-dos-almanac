@@ -5,6 +5,10 @@
 //! of 128 and 256 MB would be meaningless, and one odd report shouldn't move
 //! the advice. Green reports count fully, yellow half; red reports describe
 //! what didn't work, so they don't vote.
+//!
+//! A report that holds chosen settings only (`chosen_only`) votes for
+//! nothing on each setting it leaves out: the game ran at Rust-DOS's
+//! default. Where nothing wins, the setting isn't recommended.
 
 use super::entities::{blessing, game, game_version, report, report_setting, user};
 use super::error::Result;
@@ -25,6 +29,8 @@ pub struct Vote {
     pub created_at: i64,
     /// (section, key, value), normalised.
     pub settings: Vec<(String, String, String)>,
+    /// What `settings` leaves out was at the default.
+    pub chosen_only: bool,
 }
 
 fn weight(r: Rating) -> f64 {
@@ -35,13 +41,25 @@ fn weight(r: Rating) -> f64 {
     }
 }
 
-/// Per (order, section, key): how many reports set it, and each value's tally.
-type Tallies = BTreeMap<(usize, String, String), (u32, HashMap<String, Tally>)>;
+/// Per (order, section, key): how many reports say something of it, and the
+/// tally of each value, None being nothing.
+type Tallies = BTreeMap<(usize, String, String), (u32, HashMap<Option<String>, Tally>)>;
 
+#[derive(Default)]
 struct Tally {
     score: f64,
     count: u32,
     latest_green: Option<i64>,
+}
+
+impl Tally {
+    fn add(&mut self, v: &Vote) {
+        self.score += weight(v.rating);
+        self.count += 1;
+        if v.rating == Rating::Green {
+            self.latest_green = self.latest_green.max(Some(v.created_at));
+        }
+    }
 }
 
 pub fn consensus(votes: &[Vote]) -> Vec<RecommendedSetting> {
@@ -52,11 +70,14 @@ pub fn consensus(votes: &[Vote]) -> Vec<RecommendedSetting> {
                 .entry((settings_schema::order(section, key), section.clone(), key.clone()))
                 .or_insert_with(|| (0, HashMap::new()));
             entry.0 += 1;
-            let t = entry.1.entry(value.clone()).or_insert(Tally { score: 0.0, count: 0, latest_green: None });
-            t.score += weight(v.rating);
-            t.count += 1;
-            if v.rating == Rating::Green {
-                t.latest_green = t.latest_green.max(Some(v.created_at));
+            entry.1.entry(Some(value.clone())).or_default().add(v);
+        }
+    }
+    for v in votes.iter().filter(|v| v.chosen_only && weight(v.rating) > 0.0) {
+        for ((_, section, key), entry) in &mut by_key {
+            if !v.settings.iter().any(|(s, k, _)| s == section && k == key) {
+                entry.0 += 1;
+                entry.1.entry(None).or_default().add(v);
             }
         }
     }
@@ -65,7 +86,7 @@ pub fn consensus(votes: &[Vote]) -> Vec<RecommendedSetting> {
     for ((_, section, key), (voters, tallies)) in by_key {
         let def = settings_schema::find(&section, &key);
         let top = tallies.values().map(|t| t.score).fold(f64::MIN, f64::max);
-        let mut tied: Vec<(&String, &Tally)> = tallies.iter().filter(|(_, t)| (t.score - top).abs() < 1e-9).collect();
+        let mut tied: Vec<(&Option<String>, &Tally)> = tallies.iter().filter(|(_, t)| (t.score - top).abs() < 1e-9).collect();
         if tied.len() > 1 {
             // The value of the most recent green report among the tied ones.
             let newest = tied.iter().filter_map(|(_, t)| t.latest_green).max();
@@ -73,29 +94,33 @@ pub fn consensus(votes: &[Vote]) -> Vec<RecommendedSetting> {
                 tied.retain(|(_, t)| t.latest_green == newest);
             }
         }
+        // As many say that it needs nothing.
+        if tied.iter().any(|(value, _)| value.is_none()) {
+            continue;
+        }
         if tied.len() > 1
             && let Some(def) = def
         {
             // Numeric settings: the value nearest the median of everyone's choices.
             let mut all: Vec<f64> = tallies
                 .iter()
-                .filter_map(|(v, t)| def.numeric_value(v).map(|n| std::iter::repeat_n(n, t.count as usize)))
+                .filter_map(|(v, t)| def.numeric_value(v.as_deref()?).map(|n| std::iter::repeat_n(n, t.count as usize)))
                 .flatten()
                 .collect();
             if !all.is_empty() {
                 all.sort_by(f64::total_cmp);
                 let median = all[all.len() / 2];
-                tied.sort_by(|(a, _), (b, _)| {
-                    let da = def.numeric_value(a).map_or(f64::MAX, |n| (n - median).abs());
-                    let db = def.numeric_value(b).map_or(f64::MAX, |n| (n - median).abs());
-                    da.total_cmp(&db).then_with(|| a.cmp(b))
-                });
+                let far = |v: &Option<String>| {
+                    let number = v.as_deref().and_then(|v| def.numeric_value(v));
+                    number.map_or(f64::MAX, |n| (n - median).abs())
+                };
+                tied.sort_by(|(a, _), (b, _)| far(a).total_cmp(&far(b)).then_with(|| a.cmp(b)));
                 tied.truncate(1);
             }
         }
         tied.sort_by_key(|(v, _)| *v);
-        let (value, tally) = tied[0];
-        out.push(RecommendedSetting { section, key, value: value.clone(), agree: Some(tally.count), voters: Some(voters), implied: false });
+        let (Some(value), tally) = (tied[0].0.clone(), tied[0].1) else { continue };
+        out.push(RecommendedSetting { section, key, value, agree: Some(tally.count), voters: Some(voters), implied: false });
     }
     out
 }
@@ -115,6 +140,7 @@ async fn votes_for(db: &DatabaseConnection, reports: &[report::Model]) -> Result
                 rating: Rating::parse(&r.rating)?,
                 created_at: r.created_at,
                 settings: settings.remove(&r.id).unwrap_or_default(),
+                chosen_only: r.chosen_only,
             })
         })
         .collect())
@@ -139,6 +165,31 @@ fn ini_for(settings: &[RecommendedSetting], launch: Option<&LaunchInfo>, old_nam
         ini.push_str(&launch);
     }
     ini
+}
+
+/// The settings of `Recommendation::hardware`. A setting that no report says
+/// anything of isn't one of them: nobody knows what the game ran with.
+fn hardware(settings: &[RecommendedSetting], votes: &[Vote]) -> Vec<(String, String)> {
+    let named = |key: &str| settings.iter().find(|s| s.section == "emulator" && s.key == key).map(|s| s.value.as_str());
+    let at_default = |key: &str| {
+        let lacks = |v: &Vote| !v.settings.iter().any(|(s, k, _)| s == "emulator" && k == key);
+        votes.iter().any(|v| v.chosen_only && lacks(v))
+    };
+    let defaults = migration::unchosen::hardware(named("machine"), named("cpu"), named("builtin_windows") == Some("true"));
+    let wanted = defaults.into_iter().filter(|(key, _)| named(key).is_none() && at_default(key));
+    wanted.filter_map(|(key, value)| Some((key.to_string(), value?.to_string()))).collect()
+}
+
+/// `rec` with the hardware that nobody chose named at its default, for a
+/// Rust-DOS that would take it from the player's configuration
+/// (`settings_schema::wants_hardware`).
+pub fn name_hardware(rec: &mut Recommendation) {
+    for (key, value) in std::mem::take(&mut rec.hardware) {
+        let section = "emulator".to_string();
+        rec.settings.push(RecommendedSetting { section, key, value, agree: None, voters: None, implied: false });
+    }
+    rec.settings.sort_by_key(|s| settings_schema::order(&s.section, &s.key));
+    rec.ini = ini_of(&rec.settings, rec.launch.as_ref());
 }
 
 /// `rec` as a Rust-DOS before 1.11.0 reads it
@@ -270,11 +321,10 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         let Some(b) = blessings.iter().find(|b| b.version_key == key) else { continue };
         // A hidden report's blessing is suspended, not followed.
         let Some(r) = reports.iter().find(|r| r.id == b.report_id) else { continue };
-        let vote = votes_for(db, std::slice::from_ref(r)).await?.pop();
-        let mut settings: Vec<RecommendedSetting> = vote
-            .map(|v| v.settings)
-            .unwrap_or_default()
-            .into_iter()
+        let votes = votes_for(db, std::slice::from_ref(r)).await?;
+        let mut settings: Vec<RecommendedSetting> = votes
+            .iter()
+            .flat_map(|v| v.settings.iter().cloned())
             .map(|(section, key, value)| RecommendedSetting { section, key, value, agree: None, voters: None, implied: false })
             .collect();
         imply_platform(&mut settings, windows);
@@ -289,6 +339,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
             source: RecommendationSource::Blessed { report_id: r.id.into(), blessed_by },
             rating,
             ini: ini_of(&settings, launch.as_ref()),
+            hardware: hardware(&settings, &votes),
             settings,
             notes: notes_of([r]),
             launch,
@@ -301,19 +352,20 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         Some(_) if voting(&for_version) >= MIN_VERSION_REPORTS => (for_version, Scope::Version),
         _ => (reports, Scope::Game),
     };
-    let votes = votes_for(db, &pool).await?;
+    let mut votes = votes_for(db, &pool).await?;
+    votes.retain(|v| weight(v.rating) > 0.0);
     let notes = notes_of(&pool);
     let mut settings = consensus(&votes);
-    let voters = votes.iter().filter(|v| weight(v.rating) > 0.0 && !v.settings.is_empty()).count() as u32;
-    let reported = !settings.is_empty();
+    let voters = votes.iter().filter(|v| v.chosen_only || !v.settings.is_empty()).count() as u32;
     imply_platform(&mut settings, windows);
     Ok(Recommendation {
         game: game.slug.clone(),
         version_id: version_id.map(i64::from),
         scope,
-        source: if !reported { RecommendationSource::None } else { RecommendationSource::Consensus { reports: voters } },
+        source: if voters == 0 { RecommendationSource::None } else { RecommendationSource::Consensus { reports: voters } },
         rating,
         ini: ini_of(&settings, launch.as_ref()),
+        hardware: hardware(&settings, &votes),
         settings,
         notes,
         launch,
@@ -326,7 +378,42 @@ mod tests {
     use super::*;
 
     fn vote(rating: Rating, at: i64, settings: &[(&str, &str, &str)]) -> Vote {
-        Vote { rating, created_at: at, settings: settings.iter().map(|(s, k, v)| (s.to_string(), k.to_string(), v.to_string())).collect() }
+        Vote { rating, created_at: at, settings: settings.iter().map(|(s, k, v)| (s.to_string(), k.to_string(), v.to_string())).collect(), chosen_only: false }
+    }
+
+    /// A report that holds chosen settings only.
+    fn chosen(rating: Rating, at: i64, settings: &[(&str, &str, &str)]) -> Vote {
+        Vote { chosen_only: true, ..vote(rating, at, settings) }
+    }
+
+    fn ini(votes: &[Vote]) -> String {
+        let settings = consensus(votes);
+        settings_schema::to_ini(settings.iter().map(|s| (s.section.as_str(), s.key.as_str(), s.value.as_str())))
+    }
+
+    #[test]
+    fn a_setting_most_reports_left_at_the_default_isnt_recommended() {
+        let slow = [("emulator", "cycles", "10000")];
+        let mut votes: Vec<Vote> = (0..10).map(|at| chosen(Rating::Green, at, &[("emulator", "cpu", "pentium")])).collect();
+        votes.push(chosen(Rating::Green, 99, &slow));
+        assert_eq!(ini(&votes), "[emulator]\ncpu=pentium\n");
+        let cpu = &consensus(&votes)[0];
+        assert_eq!((cpu.agree, cpu.voters), (Some(10), Some(11)));
+
+        // Reports that don't say so don't count for what they leave out.
+        let silent: Vec<Vote> = (0..10).map(|at| vote(Rating::Green, at, &[("emulator", "cpu", "pentium")])).collect();
+        assert_eq!(ini(&[silent, vec![votes.pop().unwrap()]].concat()), "[emulator]\ncpu=pentium\ncycles=10000\n");
+    }
+
+    #[test]
+    fn nothing_ties_like_a_value() {
+        let slow = [("emulator", "cycles", "10000")];
+        // The newest green report decides, and without one nothing does.
+        assert_eq!(ini(&[chosen(Rating::Green, 1, &[]), chosen(Rating::Green, 2, &slow)]), "[emulator]\ncycles=10000\n");
+        assert_eq!(ini(&[chosen(Rating::Green, 2, &[]), chosen(Rating::Green, 1, &slow)]), "");
+        assert_eq!(ini(&[chosen(Rating::Yellow, 1, &[]), chosen(Rating::Yellow, 2, &slow)]), "");
+        // Red reports don't vote, for nothing either.
+        assert_eq!(ini(&[chosen(Rating::Red, 3, &[]), chosen(Rating::Red, 4, &[]), chosen(Rating::Yellow, 2, &slow)]), "[emulator]\ncycles=10000\n");
     }
 
     fn value_of<'a>(r: &'a [RecommendedSetting], key: &str) -> &'a RecommendedSetting {

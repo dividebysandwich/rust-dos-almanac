@@ -55,7 +55,11 @@ Otherwise, anyone reaching the server directly could fake an address and dodge
 the limits. Client addresses are never stored, only an HMAC pseudonym, which
 lets moderators hide everything from one source.
 
-Other commands: `migrate`, `set-password <user>`.
+Other commands: `migrate`, `set-password <user>`. `migrate --dry-run` lists
+what the migration to chosen settings would change in the stored reports,
+with what each keeps and what is taken out. It opens the database for
+reading only, so it can run beside the server that is to be updated. It
+stops with an error if the database lacks an earlier migration.
 
 ## API (`/api/v1`)
 
@@ -89,6 +93,9 @@ Other commands: `migrate`, `set-password <user>`.
 - `year`, `publisher`: fill in what the game lacks. A game added with
   `POST /games` and a `key` takes its adder's corrections from reports with
   the same key, until staff edit it.
+- `chosen_only`: `true` says that `settings` are those somebody chose, and
+  that every other setting was at Rust-DOS's default. Such a report votes
+  for leaving out what it leaves out (below).
 - `game_fixes`: the names of the Rust-DOS game fixes that applied in the
   run (`["nfl-football-win31-ticks"]`), at most 32, each lower-case
   letters, digits and dashes. Reports return them sorted, and the game's
@@ -111,12 +118,32 @@ game's slug as `game`, to report on it or add a version to it instead.
 
 The report and new game forms take a game profile, chosen as a file or
 pasted, and fill themselves in from it, in the browser
-(`model::parse_config`). The file itself is never sent.
+(`model::parse_config`). A line with `default` fills in nothing. The file
+itself is never sent.
 
 Report settings are `{"emulator": {"cpu": "486", "memsize": "16"}, "sound": {"sbtype": "sb16"}}`.
 They are validated against the values Rust-DOS accepts (`src/settings_schema.rs`)
 and normalised (`586` → `pentium`, `0x220` → `220`, `on` → `true`).
-`[drives]`, `[autoexec]` and file paths are deliberately not accepted.
+`[drives]`, `[autoexec]` and file paths are deliberately not accepted. A
+value that is empty or `default` is left out.
+
+A recommendation names the settings that a game needs. For one it leaves
+out, Rust-DOS uses the player's own configuration, or its default. For each
+setting, a report with `chosen_only` that doesn't name it votes for nothing,
+and where nothing wins, or ties without a newer green report for a value,
+the setting is left out. A report without `chosen_only`, such as one from
+the website, has no vote on what it leaves out.
+
+Rust-DOS up to 1.11.0 sends every setting it knows, chosen or not. When a
+report names all those its version knows, the values that are that version's
+defaults are taken out, and it gets `chosen_only` (`migration/src/unchosen.rs`
+has the defaults of each version). A build made after a release still says
+that release's version: of the settings that came later, it loses those at
+their default too. The values taken out stay in the table
+`report_defaults`, also when staff edit the report, but for the settings
+that the edit names. A migration did the same for the reports stored
+before, and undoing it (`migrate --undo`) puts them
+back.
 
 Versions keep how Rust-DOS starts them, for its `[launch]` section: the
 DOS paths of the game's program and of its installer, a kind, and notes.
@@ -178,9 +205,9 @@ taken as `true`, and `off`, `no` and `0` as `false`), `windows_version`
 `32`), `windows_resolution` (`640x480`, `800x600`, `1024x768`),
 `windows_locale` (the built-in Windows' system locales, such as `en-US` or
 `ru-RU`), `windows_shims` (`none`, `win31`, `win32s`) and `window_timers`
-(`win98`, Rust-DOS's default, where a window timer comes every 55 ms at
-most, as on Windows 98; `fast`, up to 100 times a second, as in Rust-DOS
-1.11 and before). Rust-DOS's `windows_dll_folder`, `windows_replaced_dlls`
+(`win98`, where a window timer comes every 55 ms at most, as on Windows
+98; `fast`, up to 100 times a second, as in Rust-DOS 1.11 and before and
+by default in 1.11.1). Rust-DOS's `windows_dll_folder`, `windows_replaced_dlls`
 and `windows_call_log`, and a profile's `[game] windows=` and `[install]`,
 are host or launch matters and are not accepted.
 
@@ -193,6 +220,18 @@ only the old names, so the answers of `GET /games/{slug}/config` (JSON and
 `ini`) and the reports the API gives back carry the old names for it, and
 the new ones for every other client. A migration renamed the settings of
 the reports stored before.
+
+A Rust-DOS up to 1.11.0 takes a `machine`, `cpu` or `memsize` that a
+recommendation doesn't name from the player's own configuration; later ones
+take the default. So `GET /games/{slug}/config` names these three at their
+default for a client whose version is 1.11.0 or lower, where a report that
+counts for the recommendation had them at the default. `cpu` and `memsize`
+follow a recommended ToadForce, processor or `builtin_windows=true`, with
+Rust-DOS 1.11.1's defaults. A build made after 1.11.0 that still says
+1.11.0 gets them too. The website and all other clients get only what was
+chosen. The answer depends on the `User-Agent`, so it has
+`Cache-Control: no-store` and `Vary: User-Agent`. If 1.11.1 doesn't take
+the default by itself, `LAST_WITHOUT_HARDWARE_DEFAULTS` has to be raised.
 
 `emulator.fps_cap` is Rust-DOS's frame rate cap for whichever card shows the
 picture: `auto` (Rust-DOS's default: 60 for a program that doesn't wait for
@@ -240,9 +279,9 @@ shows each picture while it reads the next from the disc, and flashes past
 at `max`. The form offers `max` and every speed, and when reports tie, the
 speed nearest the median wins, as for other numbers.
 
-Rust-DOS sends every one of its almanac keys (`KEYS` in
-`rust-dos/src/almanac.rs`) with each report, and the almanac rejects a
-report with a key or value it doesn't know. A key or value Rust-DOS adds
+Rust-DOS sends those of its almanac keys (`KEYS` in
+`rust-dos/src/almanac.rs`) that were chosen with each report, and the
+almanac rejects a report with a key or value it doesn't know. A key or value Rust-DOS adds
 must be added to `src/settings_schema.rs` before a release that sends it;
 `a_current_rust_dos_report_is_accepted` there holds a report as it sends it.
 `RUST_DOS_TAKES` in its tests lists, for each key, the values Rust-DOS's

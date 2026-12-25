@@ -230,6 +230,7 @@ pub async fn submit_report(
         version_id: parse_id(&version)?,
         rating,
         settings: settings_from_form(settings),
+        chosen_only: false,
         rust_dos_version: opt(&rust_dos_version),
         description: opt(&description),
         notes: opt(&notes),

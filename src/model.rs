@@ -523,6 +523,11 @@ pub struct ReportInfo {
     /// name, sorted.
     #[serde(default)]
     pub game_fixes: Vec<String>,
+    /// `settings` are those somebody chose; what it leaves out was at
+    /// Rust-DOS's default. Without this, it leaves out what it doesn't
+    /// know.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub chosen_only: bool,
 }
 
 /// What `POST /reports` answers: the report, and whether it replaced the
@@ -562,7 +567,8 @@ pub struct RecommendedSetting {
     /// Reports that chose this value (consensus only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agree: Option<u32>,
-    /// Reports that set this key at all (consensus only).
+    /// Reports that say something of this key: those that set it, and those
+    /// that had it at the default (`chosen_only`) (consensus only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voters: Option<u32>,
     /// Not from reports: the version's platform calls for it (a Windows
@@ -598,6 +604,11 @@ pub struct Recommendation {
     /// The version `launch` came from; None for the one the versions agree on.
     #[serde(default)]
     pub launch_version_id: Option<i64>,
+    /// Defaults of the `[emulator]` settings `machine`, `cpu` and `memsize`
+    /// that `settings` leaves out and a report had at the default, for the
+    /// clients of `settings_schema::wants_hardware`.
+    #[serde(skip)]
+    pub hardware: Vec<(String, String)>,
 }
 
 /// One report's notes, as `Recommendation` carries them.
@@ -689,6 +700,10 @@ pub struct NewReport {
     /// only: a recommendation never sets them.
     #[serde(default)]
     pub game_fixes: Vec<String>,
+    /// `settings` are those somebody chose, and every other setting was at
+    /// Rust-DOS's default: the report votes for leaving those out.
+    #[serde(default)]
+    pub chosen_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -857,6 +872,8 @@ pub struct PastedConfig {
 /// unreadable` gives `cd_pregap=unreadable`, over an `[emulator]` line
 /// too, as Rust-DOS reports it. `renderer` and the old lines it replaced
 /// are read as Rust-DOS reads them (`settings_schema::renderer_of`).
+/// `key=default` says that nobody chose a value: it gives none, and takes
+/// back the lines before it that set the same setting.
 pub fn parse_config(text: &str) -> PastedConfig {
     use crate::settings_schema::{old_renderer_value, renderer_of, renderer_old_name};
     let mut out = PastedConfig::default();
@@ -916,6 +933,17 @@ pub fn parse_config(text: &str) -> PastedConfig {
             continue;
         }
         if !crate::settings_schema::SECTIONS.contains(&section.as_str()) {
+            continue;
+        }
+        if value.eq_ignore_ascii_case("default")
+            && let Some(def) = crate::settings_schema::find(&section, &key)
+        {
+            if def.section == "emulator" && def.key == "renderer" {
+                renderer = None;
+                old_renderer = [None, None];
+            }
+            out.settings.retain(|(s, k, _)| !(s == def.section && k == def.key));
+            out.from_old.retain(|id| *id != def.id());
             continue;
         }
         if let Some(which) = renderer_old_name(&section, &key) {
@@ -1231,6 +1259,24 @@ KEEN4E
         let p = parse_config("[emulator]\nfps_cap=300\n");
         assert!(p.settings.is_empty());
         assert_eq!(p.problems.len(), 1);
+    }
+
+    /// Rust-DOS writes `default` for each setting that nobody chose.
+    #[test]
+    fn a_pasted_default_gives_no_value() {
+        let settings = |text: &str| {
+            let p = parse_config(text);
+            assert!(p.problems.is_empty(), "{text}: {:?}", p.problems);
+            p.settings.into_iter().map(|(s, k, v)| format!("{s}.{k}={v}")).collect::<Vec<_>>()
+        };
+        let whole: String = crate::settings_schema::SETTINGS.iter().map(|d| format!("[{}]\n{}=default\n", d.section, d.key)).collect();
+        assert!(settings(&whole).is_empty());
+        // It takes back a line above it, under an old name too, and a line
+        // below it counts.
+        assert!(settings("[emulator]\ncpu=386\ncpu=Default\nwin32=true\nbuiltin_windows=default\n").is_empty());
+        assert_eq!(settings("[emulator]\ncpu=default\ncpu=386\nfps_cap=default\nvoodoo_fps_cap=60\n"), ["emulator.cpu=386", "emulator.fps_cap=60"]);
+        assert!(settings("[emulator]\nrenderer=opengl\ntoadforce_renderer=software\nrenderer=default\n").is_empty());
+        assert_eq!(settings("[emulator]\nrenderer=default\nvoodoo_renderer=opengl\n"), ["emulator.renderer=opengl"]);
     }
 
     /// `renderer` (rust-dos#2081), and the `voodoo_renderer` and

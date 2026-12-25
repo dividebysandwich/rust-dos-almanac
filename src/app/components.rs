@@ -158,11 +158,13 @@ pub fn RecommendedTable(settings: Vec<RecommendedSetting>) -> impl IntoView {
     }
 }
 
-/// A report's settings as compact `key=value` chips.
+/// A report's settings as compact `key=value` chips. With `chosen_only`,
+/// the others were at Rust-DOS's defaults.
 #[component]
-pub fn SettingChips(settings: Vec<Setting>) -> impl IntoView {
+pub fn SettingChips(settings: Vec<Setting>, chosen_only: bool) -> impl IntoView {
     if settings.is_empty() {
-        return view! { <p class="muted">"No settings given."</p> }.into_any();
+        let none = if chosen_only { "Rust-DOS's default settings." } else { "No settings given." };
+        return view! { <p class="muted">{none}</p> }.into_any();
     }
     view! {
         <ul class="chips">

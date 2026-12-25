@@ -988,9 +988,12 @@ async fn released_rust_dos_versions_get_the_default_hardware_named() {
     let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
     let token = login["token"].as_str().unwrap().to_string();
     let report = async |game: &str, emulator: Value, version: &str| {
-        c.post("/api/v1/games", json!({"name": game}), "203.0.113.1").await;
+        // Each game and its report from an address of its own, for the
+        // rate limit.
+        let peer = format!("198.51.100.{}", 20 + game.len() + usize::from(game.as_bytes()[0] - b'a') * 4);
+        c.post("/api/v1/games", json!({"name": game}), &peer).await;
         let body = json!({"game": game, "rating": "green", "rust_dos_version": version, "chosen_only": true, "settings": {"emulator": emulator}});
-        let (s, r) = c.post("/api/v1/reports", body, "203.0.113.2").await;
+        let (s, r) = c.post("/api/v1/reports", body, &peer).await;
         assert_eq!(s, StatusCode::OK, "{r}");
         r["id"].as_i64().unwrap()
     };
@@ -1031,7 +1034,7 @@ async fn released_rust_dos_versions_get_the_default_hardware_named() {
     // platform calls for it.
     report("win", json!({"cpu": "pentium", "builtin_windows": "true"}), "1.11.1").await;
     assert_eq!(ini(old, "win").await, "[emulator]\nmachine=svga\ncpu=pentium\nmemsize=64\nbuiltin_windows=true\n");
-    c.post("/api/v1/games", json!({"name": "implied", "version": {"label": "1.0", "platform": "win32"}}), "203.0.113.1").await;
+    c.post("/api/v1/games", json!({"name": "implied", "version": {"label": "1.0", "platform": "win32"}}), "203.0.113.51").await;
     report("implied", json!({}), "1.11.1").await;
     assert_eq!(ini(old, "implied").await, "[emulator]\nmachine=svga\ncpu=486\nmemsize=64\nbuiltin_windows=true\n");
 
@@ -1042,9 +1045,9 @@ async fn released_rust_dos_versions_get_the_default_hardware_named() {
     assert!(page.contains("pentium_ii") && !page.contains("memsize=64"), "{page}");
 
     // Nobody says what these ran with.
-    c.post("/api/v1/games", json!({"name": "unknown"}), "203.0.113.1").await;
+    c.post("/api/v1/games", json!({"name": "unknown"}), "203.0.113.52").await;
     assert_eq!(ini(old, "unknown").await, "");
-    c.post("/api/v1/games", json!({"name": "site"}), "203.0.113.1").await;
+    c.post("/api/v1/games", json!({"name": "site"}), "203.0.113.53").await;
     let body = json!({"game": "site", "rating": "green", "settings": {"emulator": {"cycles": "20000"}}});
     assert_eq!(c.post("/api/v1/reports", body, "203.0.113.4").await.0, StatusCode::OK);
     assert_eq!(ini(old, "site").await, "[emulator]\ncycles=20000\n");

@@ -375,7 +375,7 @@ mod tests {
 
         // Reports that don't say so don't count for what they leave out.
         let silent: Vec<Vote> = (0..10).map(|at| vote(Rating::Green, at, &[("emulator", "cpu", "pentium")])).collect();
-        assert_eq!(ini(&[silent, vec![votes.pop().unwrap()]].concat()), "[emulator]\ncycles=10000\n");
+        assert_eq!(ini(&[silent, vec![votes.pop().unwrap()]].concat()), "[emulator]\ncpu=pentium\ncycles=10000\n");
     }
 
     #[test]

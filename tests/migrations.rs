@@ -96,7 +96,18 @@ async fn stored_reports_keep_what_was_chosen() {
         let rows = db.query_all_raw(Statement::from_string(db.get_database_backend(), sql)).await.unwrap();
         rows.iter().map(|r| r.try_get::<bool>("", "chosen_only").unwrap()).collect::<Vec<_>>()
     };
-    let before = settings(&db).await;
+    // Each report's own rows, in one order whatever the database's is.
+    let settings = async || {
+        let sql = "SELECT report_id, section, key, value FROM report_settings ORDER BY report_id, section, key";
+        let rows = db.query_all_raw(Statement::from_string(db.get_database_backend(), sql)).await.unwrap();
+        let text = |row: &sea_orm::QueryResult, column: &str| row.try_get::<String>("", column).unwrap();
+        let line = |r: &sea_orm::QueryResult| {
+            let id: i32 = r.try_get("", "report_id").unwrap();
+            format!("{id} {}.{}={}", text(r, "section"), text(r, "key"), text(r, "value"))
+        };
+        rows.iter().map(line).collect::<Vec<_>>()
+    };
+    let before = settings().await;
 
     // The dry run lists it and leaves the rows alone.
     let game = "INSERT INTO games (id, slug, name, search_text, created_at, updated_at) VALUES (1, 'mayday', 'Mayday', 'mayday', 1, 1)";
@@ -106,7 +117,7 @@ async fn stored_reports_keep_what_was_chosen() {
     assert!(listed.contains("report 2 of mayday (green, Rust-DOS 1.9.2)\n  keeps nothing\n"), "{listed}");
     assert!(listed.contains("  sound.opl=opl3 1\n") && !listed.contains("report 3"), "{listed}");
     assert!(listed.ends_with("\n2 of 5 reports would change, 3 stay as they are. Nothing was written.\n"), "{listed}");
-    assert_eq!(settings(&db).await, before);
+    assert_eq!(settings().await, before);
 
     Migrator::up(&db, Some(1)).await.unwrap();
     assert!(dry_run::chosen_settings(&db).await.unwrap().contains("already"));
@@ -117,10 +128,10 @@ async fn stored_reports_keep_what_was_chosen() {
         assert_eq!(count("report_settings", *id).await, stored.len() as i64);
         assert_eq!(count("report_defaults", *id).await, 0);
     }
-    assert!(settings(&db).await.contains(&"emulator.cycles=10000".to_string()));
+    assert!(settings().await.contains(&"1 emulator.cycles=10000".to_string()));
 
     Migrator::down(&db, Some(1)).await.unwrap();
-    assert_eq!(settings(&db).await, before);
+    assert_eq!(settings().await, before);
     // And again, as after a deployment that was taken back.
     Migrator::up(&db, Some(1)).await.unwrap();
     assert_eq!(flags().await, [true, true, false, false, false]);

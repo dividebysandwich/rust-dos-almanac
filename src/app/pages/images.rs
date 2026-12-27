@@ -157,7 +157,7 @@ pub fn UploadForm(slug: String, action: Upload) -> impl IntoView {
             return Some(view! { <ErrorLine message=why /> }.into_any());
         }
         if pasted.get() {
-            return Some(view! { <p class="ok">"Picture pasted. Say what it shows, then press Upload."</p> }.into_any());
+            return Some(view! { <p class="ok">"Picture pasted. Select image type, then press Upload."</p> }.into_any());
         }
         match action.value().get()? {
             Ok(added) if added.slug != this => None,
@@ -176,11 +176,11 @@ pub fn UploadForm(slug: String, action: Upload) -> impl IntoView {
             <form class="form" method="post" action=UploadImage::url() enctype="multipart/form-data" on:submit=on_submit>
                 <input type="hidden" name="slug" value=slug />
                 <div class="field">
-                    <label for="f-image-kind">"It shows"</label>
+                    <label for="f-image-kind">"Picture type"</label>
                     <span class="select">
                         <select id="f-image-kind" name="kind" class="input">
-                            <option value=ImageKind::Screenshot.as_str()>"A screenshot of the game"</option>
-                            <option value=ImageKind::Box.as_str()>"The game's box"</option>
+                            <option value=ImageKind::Screenshot.as_str()>"Game screenshot"</option>
+                            <option value=ImageKind::Box.as_str()>"Box image"</option>
                         </select>
                     </span>
                 </div>
@@ -190,7 +190,7 @@ pub fn UploadForm(slug: String, action: Upload) -> impl IntoView {
                 </div>
                 <p class="hint">
                     "Choose a file, or paste a picture from the clipboard. PNG, JPEG, WebP or GIF, up to 8 MB. Large ones are made smaller, and a photo's metadata is dropped."
-                    {move || (!session.is_staff()).then_some(" A moderator looks at it before everybody sees it.")}
+                    {move || (!session.is_staff()).then_some(" The image has to be approved by a moderator before it is visible.")}
                 </p>
                 <p class="form-buttons">
                     <button type="submit" class="btn is-default" disabled=pending>

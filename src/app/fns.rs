@@ -8,6 +8,7 @@
 //! browser posts them, and parse them here.
 
 use crate::model::*;
+use crate::speed_range::SpeedRange;
 use leptos::prelude::*;
 use std::collections::HashMap;
 
@@ -222,6 +223,7 @@ pub async fn submit_report(
     #[server(default)] year: String,
     #[server(default)] publisher: String,
     #[server(default)] gamepad: String,
+    #[server(default)] speed_range: String,
     #[server(default)] settings: HashMap<String, String>,
 ) -> Result<i64, ServerFnError> {
     let (state, actor) = ctx().await?;
@@ -241,6 +243,7 @@ pub async fn submit_report(
         launch: None,
         game_fixes: Vec::new(),
         gamepad: crate::gamepad::lines(&gamepad),
+        speed_range: SpeedRange::parse(&speed_range).map_err(ServerFnError::new)?,
     };
     let r = reports::create(&state, &actor, input).await?.report;
     let v = r.version_id.map(|v| format!("?v={v}")).unwrap_or_default();
@@ -259,6 +262,7 @@ pub async fn edit_report(
     #[server(default)] notes: String,
     #[server(default)] game_fixes: String,
     #[server(default)] gamepad: String,
+    #[server(default)] speed_range: String,
     #[server(default)] settings: HashMap<String, String>,
 ) -> Result<(), ServerFnError> {
     let (state, actor) = ctx().await?;
@@ -273,6 +277,7 @@ pub async fn edit_report(
         hidden: None,
         game_fixes: Some(parse_list(&game_fixes)),
         gamepad: Some(crate::gamepad::lines(&gamepad)),
+        speed_range: Some(SpeedRange::parse(&speed_range).map_err(ServerFnError::new)?),
     };
     reports::update(&state, &actor, id, patch).await?;
     leptos_axum::redirect(&format!("/games/{game}#report-{id}"));

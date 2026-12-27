@@ -6,6 +6,7 @@ pub mod app;
 pub mod gamepad;
 pub mod model;
 pub mod settings_schema;
+pub mod speed_range;
 #[cfg(feature = "ssr")]
 pub mod server;
 

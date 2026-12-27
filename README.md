@@ -12,6 +12,8 @@ rust-dos.com's Turbo Vision desktop, and a JSON API Rust-DOS can query.
   nearest the median.
 - A report can hold the player's gamepad mapping for the game. A game has one
   recommended mapping, taken whole from one report.
+- A report can hold the two speeds the player tried the game at. A game's
+  speed range is the medians of the green reports'.
 - Moderators and admins can edit or hide anything, write experience
   descriptions, and **bless** one report per game + version, which then
   overrides the consensus.
@@ -71,7 +73,7 @@ stops with an error if the database lacks an earlier migration.
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
-| `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10; `launch`, how Rust-DOS starts the game (below); and `gamepad`, the lines of its gamepad mapping, or `null` |
+| `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10; `launch`, how Rust-DOS starts the game (below); `gamepad`, the lines of its gamepad mapping, or `null`; and `speed_range`, or `null` |
 | `GET /games/{slug}/reports` | all | |
 | `POST /games`, `POST /games/{slug}/versions`, `POST /reports` | all, rate limited | |
 | `PATCH /games/{slug}`, `PATCH /versions/{id}` | staff, or the adder's `key` | Edit; staff may also `{"hidden": true}` |
@@ -118,6 +120,13 @@ stops with an error if the database lacks an earlier migration.
   each key and action, and a report that a key replaces takes the new
   mapping or none. Staff replace it with `PATCH /reports/{id}` and
   `gamepad` (`[]` clears it).
+- `speed_range`: `{"minimum": 10000, "ideal": 60000}`, the lowest speed at
+  which the game was worth playing and the one at which it ran as it should,
+  for a player who played it at both. Both are whole numbers from 100 to
+  2000000, and the minimum is no more than the ideal. `settings` has
+  `cycles=auto` beside it, or no `cycles`. Anything else is refused (422).
+  Staff replace it with `PATCH /reports/{id}` and `speed_range` (`null`
+  clears it).
 
 `GET /games/{slug}/config` answers with one mapping as `gamepad`, the same
 kind of list, from the reports for all versions of the game: a blessed
@@ -129,6 +138,14 @@ reports are never mixed. Without a mapping it is `null`. It isn't in the
 `ini`, which is for `rust-dos.conf`: a mapping goes in a game's profile.
 Rust-DOS checks it again, asks the player, and never puts it over a
 `[gamepad]` section of the player's own.
+
+Its `speed_range` is the blessed report's, else the median minimum and the
+median ideal of the green reports' ranges: of the version's, if it has three
+or more, else of all. Where the count is even, the lower of the middle two
+counts, so each is a speed that somebody played at. It is `null` without any,
+and where the settings recommend another speed than `cycles=auto`. It is a
+field of its own and not in the `ini`, since a Rust-DOS before speed ranges
+can't read `cycles=auto 10000-60000`.
 
 `POST /games` and `POST /games/{slug}/versions` take a `key` too (a
 `version` in `POST /games` takes the game's unless it has its own). With
@@ -173,7 +190,7 @@ their default too. The values taken out stay in the table
 that the edit names. A migration did the same for the reports stored
 before, and undoing it (`migrate --undo`) puts them
 back. That takes back the migrations after it too, so the reports lose their
-gamepad mappings.
+gamepad mappings and speed ranges.
 
 Versions keep how Rust-DOS starts them, for its `[launch]` section: the
 DOS paths of the game's program and of its installer, a kind, and notes.

@@ -33,6 +33,7 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
     let notes = existing.as_ref().and_then(|r| r.notes.clone()).unwrap_or_default();
     let fixes = existing.as_ref().map(|r| r.game_fixes.join(", ")).unwrap_or_default();
     let gamepad = existing.as_ref().map(|r| r.gamepad.join("\n")).unwrap_or_default();
+    let speed_range = existing.as_ref().and_then(|r| r.speed_range).map(|r| r.to_string()).unwrap_or_default();
     // A new report may fill in what the almanac doesn't know of the game.
     let new = existing.is_none();
     let ask_year = new && game.year.is_none();
@@ -118,6 +119,11 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
             </textarea>
         </div>
         <p class="hint">"The lines of the profile's [gamepad] section, if you made one for this game. Other players see them, with your words for what each button does."</p>
+        <div class="field">
+            <label for="f-speed-range">"Speed range (cycles)"</label>
+            <input id="f-speed-range" name="speed_range" class="input" value=speed_range placeholder="10000-60000" />
+        </div>
+        <p class="hint">"Only if you played the game at both speeds: the lowest that was worth playing, and the one it ran as it should at. Leave Cycles at “—” or auto then."</p>
         <p class="hint">"Settings you leave at “—” count as not given. Only fill in what you actually used."</p>
         <div class="settings-grid">
             {GROUPS

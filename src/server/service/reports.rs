@@ -7,6 +7,7 @@ use crate::server::error::{Error, Result};
 use crate::server::recommend;
 use crate::server::state::AppState;
 use crate::settings_schema;
+use crate::speed_range::SpeedRange;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
     Set, TransactionTrait,
@@ -52,6 +53,16 @@ fn fix_names(column: Option<&str>) -> Vec<String> {
 fn gamepad(lines: &[String]) -> Result<Option<String>> {
     let lines = crate::gamepad::normalize(lines).map_err(Error::invalid)?;
     Ok((!lines.is_empty()).then(|| lines.join("\n")))
+}
+
+/// A report's speeds for the column, with the `cycles` of its `settings`:
+/// they are the bounds of `auto`, so another speed beside them is an error.
+fn speed_range(range: Option<SpeedRange>, settings: &Settings) -> Result<Option<String>> {
+    let Some(range) = range else { return Ok(None) };
+    if settings.iter().any(|(s, k, v)| s == "emulator" && k == "cycles" && v != "auto") {
+        return Err(Error::invalid("a speed range goes with cycles=auto"));
+    }
+    Ok(Some(range.checked().map_err(Error::invalid)?.to_string()))
 }
 
 /// A player's notes: plain text, lines kept.
@@ -181,6 +192,7 @@ pub async fn infos(db: &DatabaseConnection, actor: &Actor, reports: Vec<report::
                 game_fixes: fix_names(r.game_fixes.as_deref()),
                 chosen_only: r.chosen_only,
                 gamepad: r.gamepad(),
+                speed_range: r.speed_range(),
                 id: r.id.into(),
                 game_id: r.game_id.into(),
                 version_id: r.version_id.map(i64::from),
@@ -255,6 +267,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
     let launch = report_launch(input.launch.as_ref())?;
     let fixes = game_fixes(&input.game_fixes)?;
     let gamepad = gamepad(&input.gamepad)?;
+    let speed_range = speed_range(input.speed_range, &settings)?;
     let before = match &owner_key {
         Some(k) => {
             report::Entity::find()
@@ -286,6 +299,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
             m.game_fixes = Set(fixes);
             m.chosen_only = Set(chosen_only);
             m.gamepad = Set(gamepad);
+            m.speed_range = Set(speed_range);
             m.source_hash = Set(actor.source.clone());
             m.updated_at = Set(t);
             set_launch(&mut m, launch.as_ref());
@@ -307,6 +321,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
                 game_fixes: Set(fixes),
                 chosen_only: Set(chosen_only),
                 gamepad: Set(gamepad),
+                speed_range: Set(speed_range),
                 user_id: Set(actor.user_id()),
                 source_hash: Set(actor.source.clone()),
                 owner_key: Set(owner_key.clone()),
@@ -370,6 +385,10 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
     if let Some(g) = &patch.gamepad {
         m.gamepad = Set(gamepad(g)?);
         changes.push("gamepad mapping");
+    }
+    if let Some(range) = patch.speed_range {
+        m.speed_range = Set(speed_range(range, &Vec::new())?);
+        changes.push("speed range");
     }
     if let Some(h) = patch.hidden {
         m.hidden = Set(h);

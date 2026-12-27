@@ -10,7 +10,8 @@
 //! nothing on each setting it leaves out: the game ran at Rust-DOS's
 //! default. Where nothing wins, the setting isn't recommended.
 //!
-//! A gamepad mapping is one report's as a whole (`gamepad_for`).
+//! A gamepad mapping is one report's as a whole (`gamepad_for`). A speed
+//! range is the medians of several (`speed_range_for`).
 
 use super::entities::{blessing, game, game_version, report, report_setting, user};
 use super::error::Result;
@@ -19,6 +20,7 @@ use crate::model::{
     Scope,
 };
 use crate::settings_schema;
+use crate::speed_range::{MIN_VERSION_RANGES, SpeedRange};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use std::collections::{BTreeMap, HashMap};
 
@@ -329,6 +331,33 @@ fn gamepad_for(reports: &[report::Model], blessings: &[blessing::Model], version
     mappings.iter().find(|m| votes[&crate::gamepad::presses(m)] == most).cloned()
 }
 
+/// The speeds to run the game between, from the visible `reports`: those of
+/// the report blessed for `version_id`, or else for the game. Without any,
+/// the medians of the green reports' for the version, or for all of them
+/// where the version has few (`MIN_VERSION_RANGES`).
+fn speed_range_for(reports: &[report::Model], blessings: &[blessing::Model], version_id: Option<i32>) -> Option<SpeedRange> {
+    let blessed = |key: i32| {
+        let b = blessings.iter().find(|b| b.version_key == key)?;
+        reports.iter().find(|r| r.id == b.report_id)?.speed_range()
+    };
+    if let Some(range) = version_id.and_then(blessed).or_else(|| blessed(0)) {
+        return Some(range);
+    }
+    let green = || reports.iter().filter(|r| r.rating == Rating::Green.as_str());
+    let of_version = green().filter(|r| version_id.is_some() && r.version_id == version_id);
+    let of_version: Vec<SpeedRange> = of_version.filter_map(report::Model::speed_range).collect();
+    if of_version.len() >= MIN_VERSION_RANGES {
+        return SpeedRange::median(&of_version);
+    }
+    SpeedRange::median(&green().filter_map(report::Model::speed_range).collect::<Vec<_>>())
+}
+
+/// `range`, unless the `settings` recommended run the game at another speed
+/// than `auto`.
+fn with_auto(range: Option<SpeedRange>, settings: &[RecommendedSetting]) -> Option<SpeedRange> {
+    range.filter(|_| !settings.iter().any(|s| s.section == "emulator" && s.key == "cycles" && s.value != "auto"))
+}
+
 /// The recommendation for `game`, for one version or for any.
 pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: Option<i32>) -> Result<Recommendation> {
     let versions = game_version::Entity::find().filter(game_version::Column::GameId.eq(game.id)).all(db).await?;
@@ -349,6 +378,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
     // A blessing for this version, then one for the whole game.
     let blessings = blessing::Entity::find().filter(blessing::Column::GameId.eq(game.id)).all(db).await?;
     let gamepad = gamepad_for(&reports, &blessings, version_id);
+    let speed_range = speed_range_for(&reports, &blessings, version_id);
     let mut keys = vec![0];
     if let Some(v) = version_id {
         keys.insert(0, v);
@@ -376,6 +406,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
             rating,
             ini: ini_of(&settings, launch.as_ref()),
             hardware: hardware(&settings, &votes),
+            speed_range: with_auto(speed_range, &settings),
             settings,
             notes: notes_of([r]),
             launch,
@@ -403,6 +434,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         rating,
         ini: ini_of(&settings, launch.as_ref()),
         hardware: hardware(&settings, &votes),
+        speed_range: with_auto(speed_range, &settings),
         settings,
         notes,
         launch,

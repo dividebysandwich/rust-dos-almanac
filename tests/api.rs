@@ -916,6 +916,72 @@ async fn reports_name_their_game_fixes() {
     assert_eq!(r["game_fixes"], json!([]), "cleared");
 }
 
+/// The speeds players tried go from their reports to the game's answer.
+#[tokio::test]
+async fn reports_hold_the_speeds_a_game_was_played_at() {
+    let (c, state) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let config = async || c.get("/api/v1/games/doom/config").await.1;
+    let range = |minimum: i64, ideal: i64| json!({"minimum": minimum, "ideal": ideal});
+    let report = |rating: &str, range: &Value| {
+        json!({"game": "doom", "rating": rating, "chosen_only": true, "settings": {"emulator": {"cycles": "auto"}}, "speed_range": range})
+    };
+    assert_eq!(config().await["speed_range"], Value::Null);
+
+    for bad in [range(60_000, 10_000), range(99, 10_000), range(100, 2_000_001), range(-1, 10_000), json!("10000-60000"), json!({"ideal": 10_000})] {
+        let (s, r) = c.post("/api/v1/reports", report("green", &bad), "203.0.113.4").await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad} -> {r}");
+    }
+    let mut fixed = report("green", &range(10_000, 60_000));
+    fixed["settings"]["emulator"]["cycles"] = json!("20000");
+    let (s, r) = c.post("/api/v1/reports", fixed.clone(), "203.0.113.4").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+
+    let mut last = Value::Null;
+    for (n, (rating, r)) in [
+        ("green", range(10_000, 60_000)),
+        ("green", range(20_000, 40_000)),
+        ("green", range(100, 2_000_000)),
+        ("yellow", range(30_000, 30_000)),
+        ("red", range(30_000, 30_000)),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (s, saved) = c.post("/api/v1/reports", report(rating, r), &format!("203.0.113.{}", 10 + n)).await;
+        assert_eq!((s, &saved["speed_range"]), (StatusCode::OK, r), "{saved}");
+        last = saved;
+    }
+    let answer = config().await;
+    assert_eq!(answer["speed_range"], range(10_000, 60_000));
+    // An older Rust-DOS reads the settings, which have nothing new.
+    assert!(!answer["ini"].as_str().unwrap().contains("60000"), "{answer}");
+
+    // The blessed report's own first; staff change and clear it, and an
+    // edit without the field keeps it.
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/reports/{}", last["id"]);
+    let (s, _) = c.call(Method::POST, &format!("{uri}/bless"), None, Some(token.as_str()), "198.51.100.9", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(config().await["speed_range"], range(30_000, 30_000));
+    let patch = async |body: Value| c.call(Method::PATCH, &uri, Some(body), Some(token.as_str()), "198.51.100.9", None).await;
+    let (_, r) = patch(json!({"rating": "green"})).await;
+    assert_eq!(r["speed_range"], range(30_000, 30_000));
+    let (_, r) = patch(json!({"speed_range": range(5000, 6000)})).await;
+    assert_eq!(r["speed_range"], range(5000, 6000));
+    let (s, r) = patch(json!({"speed_range": null})).await;
+    assert_eq!((s, &r["speed_range"]), (StatusCode::OK, &Value::Null), "{r}");
+    assert_eq!(config().await["speed_range"], range(10_000, 60_000));
+
+    // A fixed speed that is recommended leaves no range.
+    let (s, r) = patch(json!({"settings": {"emulator": {"cycles": "20000"}}})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(config().await["speed_range"], Value::Null);
+}
+
 /// A gamepad mapping goes from a report to the game's answer, in one form.
 #[tokio::test]
 async fn reports_hold_the_player_s_gamepad_mapping() {

@@ -186,14 +186,14 @@ async fn undo_goes_back_past_later_migrations() {
         let rows = db.query_all_raw(Statement::from_string(db.get_database_backend(), sql)).await.unwrap();
         rows.iter().map(|r| r.try_get::<String>("", "name").unwrap()).collect::<Vec<_>>()
     };
-    let has = |columns: &[String]| ["chosen_only", "gamepad"].map(|c| columns.iter().any(|x| x == c));
-    assert_eq!(has(&columns().await), [true, true]);
+    let has = |columns: &[String]| ["chosen_only", "gamepad", "speed_range"].map(|c| columns.iter().any(|x| x == c));
+    assert_eq!(has(&columns().await), [true; 3]);
     let done = dry_run::undo_chosen_settings(&db).await.unwrap();
-    assert!(done.contains("deleted: m20261227_000009_report_gamepad"), "{done}");
-    assert_eq!(has(&columns().await), [false, false]);
+    assert!(done.contains("m20261227_000009_report_gamepad") && done.contains("m20261227_000010_report_speed_range"), "{done}");
+    assert_eq!(has(&columns().await), [false; 3]);
     assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("nothing was changed"));
     Migrator::up(&db, None).await.unwrap();
-    assert_eq!(has(&columns().await), [true, true]);
+    assert_eq!(has(&columns().await), [true; 3]);
 }
 
 /// The one for gamepad mappings goes on after a stop before it was

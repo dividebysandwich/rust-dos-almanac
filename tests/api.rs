@@ -972,6 +972,12 @@ async fn reports_hold_the_speeds_a_game_was_played_at() {
     assert_eq!(r["speed_range"], range(30_000, 30_000));
     let (_, r) = patch(json!({"speed_range": range(5000, 6000)})).await;
     assert_eq!(r["speed_range"], range(5000, 6000));
+    // The range and the report's cycles go together after an edit too.
+    let fixed = json!({"emulator": {"cycles": "20000"}});
+    let (s, r) = patch(json!({"settings": fixed})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    let (s, r) = patch(json!({"settings": fixed, "speed_range": range(5000, 6000)})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
     let (s, r) = patch(json!({"speed_range": null})).await;
     assert_eq!((s, &r["speed_range"]), (StatusCode::OK, &Value::Null), "{r}");
     assert_eq!(config().await["speed_range"], range(10_000, 60_000));

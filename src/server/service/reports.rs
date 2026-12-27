@@ -386,8 +386,11 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
         m.gamepad = Set(gamepad(g)?);
         changes.push("gamepad mapping");
     }
+    // The range the report has after the edit, for its `cycles`.
+    let mut range_after = r.speed_range();
     if let Some(range) = patch.speed_range {
         m.speed_range = Set(speed_range(range, &Vec::new())?);
+        range_after = range;
         changes.push("speed range");
     }
     if let Some(h) = patch.hidden {
@@ -412,6 +415,17 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
         },
         None => None,
     };
+    // The two go together after the edit too, whichever of them it names.
+    if range_after.is_some() && (new_settings.is_some() || patch.speed_range.is_some()) {
+        let settings = match &new_settings {
+            Some((chosen, _)) => chosen.clone(),
+            None => {
+                let stored = report_setting::Entity::find().filter(report_setting::Column::ReportId.eq(r.id)).all(db).await?;
+                stored.into_iter().map(|s| (s.section, s.key, s.value)).collect()
+            }
+        };
+        speed_range(range_after, &settings)?;
+    }
     m.updated_at = Set(now());
 
     let version_before = r.version_id;

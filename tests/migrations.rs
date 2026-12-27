@@ -196,17 +196,18 @@ async fn undo_goes_back_past_later_migrations() {
     assert_eq!(has(&columns().await), [true; 3]);
 }
 
-/// The one for gamepad mappings goes on after a stop before it was
-/// recorded, both ways: else the almanac wouldn't start, or `--undo` would
+/// The ones for gamepad mappings and speed ranges go on after a stop before
+/// they were recorded, both ways: else the almanac wouldn't start, or `--undo` would
 /// stop before it reached the migration it is for.
 #[tokio::test]
-async fn the_gamepad_migration_goes_on_after_a_stop() {
+async fn the_report_field_migrations_go_on_after_a_stop() {
     let db = db::connect("sqlite::memory:").await.unwrap();
     Migrator::up(&db, None).await.unwrap();
-    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version LIKE '%_000009_%'").await.unwrap();
+    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version LIKE '%_000009_%' OR version LIKE '%_000010_%'").await.unwrap();
     Migrator::up(&db, None).await.unwrap();
 
     db.execute_unprepared("ALTER TABLE reports DROP COLUMN gamepad").await.unwrap();
+    db.execute_unprepared("ALTER TABLE reports DROP COLUMN speed_range").await.unwrap();
     dry_run::undo_chosen_settings(&db).await.unwrap();
     assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("nothing was changed"));
 }

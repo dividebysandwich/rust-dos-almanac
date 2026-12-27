@@ -1059,27 +1059,9 @@ async fn markup_in_a_mapping_s_words_is_shown_as_text() {
     assert!(!page.contains("<script>alert(1)"), "as text only");
 }
 
-/// What players write stays text in the text areas of the edit forms too,
-/// where Leptos doesn't escape it: the version's form on the game's page,
-/// and the report's.
-#[tokio::test]
-async fn a_mappings_words_stay_text_in_the_report_form() {
-    let (c, _) = Client::new().await;
-    let (s, game) = c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
-    assert_eq!(s, StatusCode::OK, "{game}");
-    let report = json!({"game": "doom", "rating": "green", "gamepad": ["b=space </textarea><b>saved</b>"]});
-    let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
-    assert_eq!(s, StatusCode::OK, "{r}");
-    let (s, page) = c.get(&format!("/reports/{}/edit?game=doom", r["id"])).await;
-    let page = page.as_str().unwrap();
-    assert_eq!(s, StatusCode::OK);
-    assert!(page.contains("&lt;/textarea&gt;&lt;b&gt;saved"));
-    assert!(!page.contains("</textarea><b>saved"));
-}
-
 /// Saved text is text wherever a page shows it, in the fields of the forms
 /// that correct it too: a version's files and launch notes, a report's
-/// notes and staff's words on it, and the game's name.
+/// notes, gamepad mapping and staff's words on it, and the game's name.
 #[tokio::test]
 async fn saved_text_stays_text_on_every_page() {
     let (c, state) = Client::new().await;
@@ -1092,7 +1074,7 @@ async fn saved_text_stays_text_on_every_page() {
     let (s, game) = c.post("/api/v1/games", json!({"name": format!("Doom {}", words(3)), "version": version}), "203.0.113.1").await;
     assert_eq!(s, StatusCode::OK, "{game}");
     let slug = game["slug"].as_str().unwrap();
-    let report = json!({"game": slug, "rating": "green", "notes": words(4)});
+    let report = json!({"game": slug, "rating": "green", "notes": words(4), "gamepad": [format!("b=space {}", words(6))]});
     let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
     assert_eq!(s, StatusCode::OK, "{r}");
     let edit = Some(json!({"description": words(5)}));
@@ -1101,7 +1083,7 @@ async fn saved_text_stays_text_on_every_page() {
 
     let game_page = format!("/games/{slug}?v={}", game["versions"][0]["id"]);
     let edit_page = format!("/reports/{}/edit?game={slug}", r["id"]);
-    for (uri, written) in [(game_page, vec![1, 2, 3]), (format!("/games/{slug}"), vec![3, 4, 5]), (edit_page, vec![4, 5])] {
+    for (uri, written) in [(game_page, vec![1, 2, 3]), (format!("/games/{slug}"), vec![3, 4, 5, 6]), (edit_page, vec![4, 5, 6])] {
         let (s, page) = c.call(Method::GET, &uri, None, Some(token), "198.51.100.9", None).await;
         let page = page.as_str().unwrap();
         assert_eq!(s, StatusCode::OK, "{uri}");

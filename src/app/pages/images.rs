@@ -89,13 +89,62 @@ fn problem(_: &FormData) -> Option<&'static str> {
     None
 }
 
+/// Put the picture that `ev` pastes, if there is one, into the file field
+/// `input`, as if it had been chosen there. Text pasted into a text field
+/// stays a paste of text, whatever picture comes with it.
+#[cfg(feature = "hydrate")]
+fn take_pasted(ev: &leptos::web_sys::ClipboardEvent, input: &leptos::web_sys::HtmlInputElement) -> bool {
+    use wasm_bindgen::JsCast;
+    let Some(clipboard) = ev.clipboard_data() else { return false };
+    let in_text = ev.target().and_then(|t| t.dyn_into::<leptos::web_sys::Element>().ok()).is_some_and(|el| {
+        el.tag_name() == "TEXTAREA" || (el.tag_name() == "INPUT" && el.get_attribute("type").as_deref() != Some("file"))
+    });
+    if in_text && clipboard.get_data("text/plain").is_ok_and(|t| !t.is_empty()) {
+        return false;
+    }
+    let Some(files) = clipboard.files() else { return false };
+    let Some(picture) = (0..files.length()).filter_map(|n| files.get(n)).find(|f| f.type_().starts_with("image/")) else { return false };
+    // A list of that one alone: several files may have been copied.
+    let Ok(one) = web_sys::DataTransfer::new() else { return false };
+    if one.items().add_with_file(&picture).is_err() {
+        return false;
+    }
+    input.set_files(one.files().as_ref());
+    ev.prevent_default();
+    true
+}
+
+#[cfg(not(feature = "hydrate"))]
+fn take_pasted(_: &leptos::web_sys::ClipboardEvent, _: &leptos::web_sys::HtmlInputElement) -> bool {
+    false
+}
+
 #[component]
 pub fn UploadForm(slug: String, action: Upload) -> impl IntoView {
     let session = use_session();
     let refused = RwSignal::new(None::<&'static str>);
+    let pasted = RwSignal::new(false);
     let pending = action.pending();
+    let details = NodeRef::<leptos::html::Details>::new();
+    let file = NodeRef::<leptos::html::Input>::new();
+    // Anywhere on the page, the form open or not. Effects run in the
+    // browser only.
+    Effect::new(move |_| {
+        let listener = window_event_listener(leptos::ev::paste, move |ev| {
+            if let (Some(details), Some(input)) = (details.get_untracked(), file.get_untracked())
+                && take_pasted(&ev, &input)
+            {
+                refused.set(None);
+                pasted.set(true);
+                details.set_open(true);
+                let _ = input.focus();
+            }
+        });
+        on_cleanup(move || listener.remove());
+    });
     let on_submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
+        pasted.set(false);
         let Ok(data) = FormData::new_with_form(&event_target(&ev)) else { return };
         refused.set(problem(&data));
         if refused.get_untracked().is_none() && !pending.get_untracked() {
@@ -107,6 +156,9 @@ pub fn UploadForm(slug: String, action: Upload) -> impl IntoView {
         if let Some(why) = refused.get() {
             return Some(view! { <ErrorLine message=why /> }.into_any());
         }
+        if pasted.get() {
+            return Some(view! { <p class="ok">"Picture pasted. Say what it shows, then press Upload."</p> }.into_any());
+        }
         match action.value().get()? {
             Ok(added) if added.slug != this => None,
             Ok(added) => {
@@ -117,7 +169,7 @@ pub fn UploadForm(slug: String, action: Upload) -> impl IntoView {
         }
     };
     view! {
-        <details class="edit">
+        <details class="edit" node_ref=details>
             <summary class="btn small">"Add a picture"</summary>
             // The slug and the kind go before the file, which the server
             // reads last.
@@ -134,10 +186,10 @@ pub fn UploadForm(slug: String, action: Upload) -> impl IntoView {
                 </div>
                 <div class="field">
                     <label for="f-image-file">"Picture"</label>
-                    <input id="f-image-file" type="file" name="file" required=true accept="image/png,image/jpeg,image/webp,image/gif" />
+                    <input id="f-image-file" type="file" name="file" required=true accept="image/png,image/jpeg,image/webp,image/gif" node_ref=file on:change=move |_| pasted.set(false) />
                 </div>
                 <p class="hint">
-                    "PNG, JPEG, WebP or GIF, up to 8 MB. Large ones are made smaller, and a photo's metadata is dropped."
+                    "Choose a file, or paste a picture from the clipboard. PNG, JPEG, WebP or GIF, up to 8 MB. Large ones are made smaller, and a photo's metadata is dropped."
                     {move || (!session.is_staff()).then_some(" A moderator looks at it before everybody sees it.")}
                 </p>
                 <p class="form-buttons">

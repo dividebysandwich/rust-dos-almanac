@@ -56,7 +56,7 @@ impl Touch {
 
     /// The lines of a `[touch]` section, as `Display` writes them.
     pub fn parse(text: &str) -> Self {
-        let last = |key: &str| text.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim() == key).last();
+        let last = |key: &str| text.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim() == key).next_back();
         let value = |key: &str| last(key).map_or("", |(_, v)| v);
         Self::new(value("direct_touch"), value("touch_hold"))
     }

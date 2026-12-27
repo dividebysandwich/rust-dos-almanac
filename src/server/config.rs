@@ -49,7 +49,8 @@ pub enum Command {
         dry_run: bool,
         /// Take the migration to chosen settings back: the stored reports get
         /// the values it took out, and an earlier almanac can use the
-        /// database again.
+        /// database again. Takes the later migrations back first, which
+        /// deletes the reports' gamepad mappings for good.
         #[arg(long, conflicts_with = "dry_run")]
         undo: bool,
     },

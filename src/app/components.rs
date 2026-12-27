@@ -186,6 +186,32 @@ pub fn SettingChips(settings: Vec<Setting>, chosen_only: bool) -> impl IntoView 
     .into_any()
 }
 
+/// A report's gamepad mapping, folded; nothing without one.
+#[component]
+pub fn GamepadMapping(lines: Vec<String>) -> impl IntoView {
+    (!lines.is_empty()).then(|| {
+        view! {
+            <details class="gamepad">
+                <summary>"Gamepad mapping"</summary>
+                <pre class="code">{lines.join("\n")}</pre>
+            </details>
+        }
+    })
+}
+
+/// `text` as the child of a `<textarea>` or in the page's title. Leptos 0.8
+/// writes both into the server's page as they are: every text area with a
+/// value and the title take theirs through this. The browser sets the text
+/// itself.
+pub fn server_escaped(text: impl Into<String>) -> String {
+    let text = text.into();
+    if cfg!(feature = "ssr") {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    } else {
+        text
+    }
+}
+
 /// A server error, as a red Turbo Vision message box line.
 #[component]
 pub fn ErrorLine(#[prop(into)] message: String) -> impl IntoView {
@@ -552,7 +578,7 @@ pub fn LaunchFields(#[prop(default = None)] value: Option<crate::model::LaunchIn
         <div class="field wide">
             <label for="f-launch-notes">"Launch notes"</label>
             <textarea id="f-launch-notes" name="launch_notes" class="input" rows="3">
-                {text(l.notes)}
+                {server_escaped(text(l.notes))}
             </textarea>
         </div>
     }

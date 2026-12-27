@@ -902,6 +902,8 @@ pub fn parse_config(text: &str) -> PastedConfig {
     // Each drive's `-pregap`, from its last line Rust-DOS takes: a later
     // line for the same drive replaces an earlier one there.
     let mut drives_pregap: Vec<(String, String)> = Vec::new();
+    // Rust-DOS made the profile from a package or another configuration.
+    let mut came_with_game = false;
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -926,6 +928,7 @@ pub fn parse_config(text: &str) -> PastedConfig {
                     Ok(y) => out.year = Some(y),
                     Err(_) => out.problems.push(format!("line {}: the year '{value}' isn't a number", n + 1)),
                 },
+                "source" | "checked" => came_with_game |= !value.is_empty(),
                 _ => {}
             }
             continue;
@@ -1037,6 +1040,13 @@ pub fn parse_config(text: &str) -> PastedConfig {
         out.settings.push(("emulator".into(), "cd_pregap".into(), v.into()));
     }
     out.settings.sort_by_key(|(s, k, _)| crate::settings_schema::order(s, k));
+    // So may the mapping have, and then it isn't the player's to report:
+    // Rust-DOS doesn't send it by itself either (`almanac::OwnPad`).
+    if came_with_game && !out.gamepad.is_empty() {
+        out.gamepad.clear();
+        let why = "the gamepad mapping, as the profile came with its game (if you made the mapping, copy its lines into the report)";
+        out.problems.push(why.into());
+    }
     match crate::gamepad::normalize(&out.gamepad) {
         Ok(lines) => out.gamepad = lines,
         Err(e) => {
@@ -1438,6 +1448,12 @@ KEEN4E
         // Taken whole or not at all, and the rest of the profile is.
         let p = parse_config("[gamepad]\nx=space\ny=nosuchkey\n[emulator]\ncpu=486\n");
         assert_eq!((p.gamepad.len(), p.problems.len(), p.settings.len()), (0, 1, 1));
+        // One that came with a game or in a package isn't the player's.
+        for mark in ["source=brought", "checked=true"] {
+            let p = parse_config(&format!("[gamepad]\nx=space\n[game]\n{mark}\n[emulator]\ncpu=486\n"));
+            assert_eq!((p.gamepad.len(), p.problems.len(), p.settings.len()), (0, 1, 1), "{mark}");
+        }
+        assert!(parse_config("[game]\nsource=brought\n").problems.is_empty(), "nothing is left out");
     }
 
     #[test]

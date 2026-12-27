@@ -60,13 +60,19 @@ pub async fn chosen_settings(db: &DatabaseConnection) -> Result<String, DbErr> {
     Ok(out)
 }
 
-/// Take the migration back, and those that the database had after it first.
-pub async fn undo_chosen_settings(db: &DatabaseConnection) -> Result<&'static str, DbErr> {
+/// Take the migration back, and those that the database had after it first,
+/// with what they stored. Says which ones.
+pub async fn undo_chosen_settings(db: &DatabaseConnection) -> Result<String, DbErr> {
     let this = chosen::Migration.name().to_string();
     let applied = Migrator::get_applied_migrations(db).await?;
     let Some(at) = applied.iter().position(|m| m.name() == this) else {
-        return Ok("The database doesn't have the migration to chosen settings: nothing was changed.");
+        return Ok("The database doesn't have the migration to chosen settings: nothing was changed.".to_string());
     };
-    Migrator::down(db, Some((applied.len() - at) as u32)).await?;
-    Ok("The migration to chosen settings is taken back. Starting this almanac does it again.")
+    let later: Vec<&str> = applied[at + 1..].iter().map(|m| m.name()).collect();
+    Migrator::down(db, Some(later.len() as u32 + 1)).await?;
+    let mut out = "The migration to chosen settings is taken back. Starting this almanac does it again.".to_string();
+    if !later.is_empty() {
+        let _ = write!(out, " The later ones were taken back first, and what they stored is deleted: {}.", later.join(", "));
+    }
+    Ok(out)
 }

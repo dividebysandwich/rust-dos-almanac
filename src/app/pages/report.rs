@@ -1,4 +1,4 @@
-use crate::app::components::{ActionError, Dialog, ErrorLine, Light, PasteConfig, Window, error_text};
+use crate::app::components::{ActionError, Dialog, ErrorLine, Light, PasteConfig, Window, error_text, server_escaped};
 use crate::app::pages::game::Field;
 use crate::app::fns::{EditReport, SubmitReport, get_game, get_report};
 use crate::app::use_session;
@@ -108,13 +108,13 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
         <div class="field wide">
             <label for="f-notes">"Notes"</label>
             <textarea id="f-notes" name="notes" class="input" rows="3" maxlength="2000" placeholder="What worked, what didn't, what you had to change">
-                {notes}
+                {server_escaped(notes)}
             </textarea>
         </div>
         <div class="field wide">
             <label for="f-gamepad">"Gamepad mapping"</label>
             <textarea id="f-gamepad" name="gamepad" class="input" rows="4" maxlength=crate::gamepad::MAX_TEXT placeholder="x=space Jump">
-                {gamepad}
+                {server_escaped(gamepad)}
             </textarea>
         </div>
         <p class="hint">"The lines of the profile's [gamepad] section, if you made one for this game. Other players see them, with your words for what each button does."</p>
@@ -147,7 +147,7 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
                         <div class="field wide">
                             <label for="f-desc">"Experience (staff)"</label>
                             <textarea id="f-desc" name="description" class="input" rows="5">
-                                {description.clone()}
+                                {server_escaped(description.clone())}
                             </textarea>
                         </div>
                     }

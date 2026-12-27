@@ -188,9 +188,25 @@ async fn undo_goes_back_past_later_migrations() {
     };
     let has = |columns: &[String]| ["chosen_only", "gamepad"].map(|c| columns.iter().any(|x| x == c));
     assert_eq!(has(&columns().await), [true, true]);
-    assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("taken back"));
+    let done = dry_run::undo_chosen_settings(&db).await.unwrap();
+    assert!(done.contains("deleted: m20261227_000009_report_gamepad"), "{done}");
     assert_eq!(has(&columns().await), [false, false]);
     assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("nothing was changed"));
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(has(&columns().await), [true, true]);
+}
+
+/// The one for gamepad mappings goes on after a stop before it was
+/// recorded, both ways: else the almanac wouldn't start, or `--undo` would
+/// stop before it reached the migration it is for.
+#[tokio::test]
+async fn the_gamepad_migration_goes_on_after_a_stop() {
+    let db = db::connect("sqlite::memory:").await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version LIKE '%_000009_%'").await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+
+    db.execute_unprepared("ALTER TABLE reports DROP COLUMN gamepad").await.unwrap();
+    dry_run::undo_chosen_settings(&db).await.unwrap();
+    assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("nothing was changed"));
 }

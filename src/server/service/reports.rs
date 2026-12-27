@@ -395,6 +395,7 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
     };
     m.updated_at = Set(now());
 
+    let version_before = r.version_id;
     let txn = db.begin().await?;
     let r = m.update(&txn).await?;
     if let Some((chosen, defaults)) = new_settings {
@@ -402,7 +403,8 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
         changes.push("settings");
     }
     // Moving a blessed report to another version would leave the blessing pointing elsewhere.
-    if patch.version_id.is_some() {
+    // The edit form always sends the version, mostly the one that the report has.
+    if r.version_id != version_before {
         blessing::Entity::delete_many().filter(blessing::Column::ReportId.eq(r.id)).exec(&txn).await?;
     }
     txn.commit().await?;

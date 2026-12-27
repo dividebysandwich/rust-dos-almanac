@@ -979,6 +979,57 @@ async fn reports_hold_the_player_s_gamepad_mapping() {
     assert_eq!(config().await["gamepad"], json!(["b=space Shoot the gun"]), "the blessed report has none");
 }
 
+/// Staff edit a blessed report in a form that names its version too: it stays
+/// blessed, and its new mapping is the game's, unless the version changes.
+#[tokio::test]
+async fn a_blessed_report_s_mapping_can_be_edited() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let staff = |method: Method, uri: String, body: Option<Value>| {
+        let (c, token) = (&c, &token);
+        async move { c.call(method, &uri, body, Some(token), "198.51.100.9", None).await }
+    };
+    let (_, game) = c.post("/api/v1/games", json!({"name": "Doom", "version": {"label": "1.0"}}), "203.0.113.1").await;
+    let version = &game["versions"][0]["id"];
+    let report = json!({"game": "doom", "version_id": version, "rating": "green", "gamepad": ["b=space"]});
+    let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let uri = format!("/api/v1/reports/{}", r["id"]);
+    let (s, _) = staff(Method::POST, format!("{uri}/bless"), None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    let edit = json!({"version_id": version, "gamepad": ["b=ctrl Fire"]});
+    let (s, r) = staff(Method::PATCH, uri.clone(), Some(edit)).await;
+    assert_eq!((s, &r["blessed"]), (StatusCode::OK, &json!(true)), "{r}");
+    let (_, config) = c.get("/api/v1/games/doom/config").await;
+    assert_eq!(config["gamepad"], json!(["b=leftctrl Fire"]));
+
+    let (_, other) = c.post("/api/v1/games/doom/versions", json!({"label": "1.9"}), "203.0.113.1").await;
+    let (s, r) = staff(Method::PATCH, uri, Some(json!({"version_id": other["id"]}))).await;
+    assert_eq!((s, &r["blessed"]), (StatusCode::OK, &json!(false)), "{r}");
+}
+
+/// Staff's edits of an old report don't make its mapping the newest one.
+#[tokio::test]
+async fn an_edit_doesn_t_change_which_mapping_wins_a_tie() {
+    use sea_orm::ConnectionTrait;
+    let (c, state) = Client::new().await;
+    c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    let mut ids = Vec::new();
+    for key in ["space", "enter"] {
+        let report = json!({"game": "doom", "rating": "green", "gamepad": [format!("b={key}")]});
+        let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        ids.push(r["id"].clone());
+    }
+    // As an edit an hour later leaves it.
+    let edited = format!("UPDATE reports SET updated_at = updated_at + 3600 WHERE id = {}", ids[0]);
+    state.db.execute_unprepared(&edited).await.unwrap();
+    assert_eq!(c.get("/api/v1/games/doom/config").await.1["gamepad"], json!(["b=enter"]));
+}
+
 /// A report that replaces the one its key sent takes its mapping, or none.
 #[tokio::test]
 async fn a_replaced_report_s_mapping_goes_with_it() {
@@ -1006,6 +1057,24 @@ async fn markup_in_a_mapping_s_words_is_shown_as_text() {
     assert_eq!(s, StatusCode::OK);
     assert!(page.contains("&lt;script&gt;alert(1)"), "the mapping is on the page");
     assert!(!page.contains("<script>alert(1)"), "as text only");
+}
+
+/// What players write stays text in the text areas of the edit forms too,
+/// where Leptos doesn't escape it: the version's form on the game's page,
+/// and the report's.
+#[tokio::test]
+async fn a_mappings_words_stay_text_in_the_report_form() {
+    let (c, _) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let report = json!({"game": "doom", "rating": "green", "gamepad": ["b=space </textarea><b>saved</b>"]});
+    let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let (s, page) = c.get(&format!("/reports/{}/edit?game=doom", r["id"])).await;
+    let page = page.as_str().unwrap();
+    assert_eq!(s, StatusCode::OK);
+    assert!(page.contains("&lt;/textarea&gt;&lt;b&gt;saved"));
+    assert!(!page.contains("</textarea><b>saved"));
 }
 
 #[tokio::test]

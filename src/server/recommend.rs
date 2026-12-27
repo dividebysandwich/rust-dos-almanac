@@ -300,8 +300,10 @@ fn notes_of<'a>(reports: impl IntoIterator<Item = &'a report::Model>) -> Vec<Rep
 /// `reports`: a blessed one's, the one blessed for `version_id` or for the
 /// game first, then the newest blessing's. Without any, of the green
 /// reports' mappings the one that presses the same in most, as its newest
-/// report has it, and the newest of those that tie. Lines of two reports
-/// are never mixed: each says what a whole gamepad does.
+/// report has it, and the newest of those that tie: by when they were first
+/// sent, as for the settings, since staff's edits change `updated_at`.
+/// Lines of two reports are never mixed: each says what a whole gamepad
+/// does.
 fn gamepad_for(reports: &[report::Model], blessings: &[blessing::Model], version_id: Option<i32>) -> Option<Vec<String>> {
     let mut blessed: Vec<&blessing::Model> = blessings.iter().collect();
     blessed.sort_by_key(|b| {
@@ -317,13 +319,14 @@ fn gamepad_for(reports: &[report::Model], blessings: &[blessing::Model], version
         return Some(r.gamepad());
     }
     let mut green: Vec<&report::Model> = reports.iter().filter(|r| r.gamepad.is_some() && r.rating == Rating::Green.as_str()).collect();
-    green.sort_by_key(|r| std::cmp::Reverse((r.updated_at, r.id)));
+    green.sort_by_key(|r| std::cmp::Reverse((r.created_at, r.id)));
     let mappings: Vec<Vec<String>> = green.iter().map(|r| r.gamepad()).collect();
-    let presses: Vec<Vec<&str>> = mappings.iter().map(|m| crate::gamepad::presses(m)).collect();
-    let votes = |of: &Vec<&str>| presses.iter().filter(|p| *p == of).count();
-    let most = presses.iter().map(votes).max()?;
-    let newest = presses.iter().position(|p| votes(p) == most)?;
-    mappings.into_iter().nth(newest)
+    let mut votes: HashMap<Vec<&str>, usize> = HashMap::new();
+    for m in &mappings {
+        *votes.entry(crate::gamepad::presses(m)).or_default() += 1;
+    }
+    let most = votes.values().copied().max()?;
+    mappings.iter().find(|m| votes[&crate::gamepad::presses(m)] == most).cloned()
 }
 
 /// The recommendation for `game`, for one version or for any.

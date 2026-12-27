@@ -1,6 +1,7 @@
 pub mod forms;
 pub mod game;
 pub mod home;
+pub mod images;
 pub mod report;
 pub mod staff;
 
@@ -41,7 +42,7 @@ pub fn AboutPage() -> impl IntoView {
                     <a href="https://rust-dos.com/">"Rust-DOS"</a>
                     " and which settings work best for each."
                 </p>
-                <p>"Anybody can add a game, a version of it, or a report of how it ran. Moderators keep the entries tidy and can bless one report per game and version as the recommended configuration."</p>
+                <p>"Anybody can add a game, a version of it, pictures, or a report of how it ran. Moderators keep the entries tidy, look at every picture before it shows, and can bless one report per game and version as the recommended configuration."</p>
                 <h3>"The stoplight"</h3>
                 <ul class="legend">
                     {Rating::ALL.map(|r| view! { <li><Light rating=Some(r) label=true /></li> }).collect_view()}
@@ -61,6 +62,7 @@ pub fn AboutPage() -> impl IntoView {
                     "GET  /api/v1/games/{slug}\n"
                     "GET  /api/v1/games/{slug}/config?version=ID\n"
                     "GET  /api/v1/games/{slug}/config?format=ini\n"
+                    "POST /api/v1/games/{slug}/images?kind=screenshot\n"
                     "POST /api/v1/reports\n"
                     "GET  /api/v1/schema"
                 </pre>

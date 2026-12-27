@@ -1,5 +1,6 @@
 use crate::app::components::{ActionError, ErrorLine, GamepadMapping, KeyField, LaunchFields, LaunchView, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text, server_escaped};
 use crate::app::fns::*;
+use crate::app::pages::images::{Gallery, HideShot, Shot, Upload, UploadForm, upload_action};
 use crate::app::use_session;
 use crate::model::{GameDetail, Recommendation, RecommendationSource, ReportInfo, Scope, VersionInfo, file_lines};
 use leptos::prelude::*;
@@ -18,6 +19,8 @@ struct PageActions {
     hide_game: ServerAction<SetGameHidden>,
     edit_version: ServerAction<EditVersion>,
     hide_version: ServerAction<SetVersionHidden>,
+    upload: Upload,
+    hide_image: ServerAction<ApproveImage>,
 }
 
 impl PageActions {
@@ -30,6 +33,8 @@ impl PageActions {
             hide_game: ServerAction::new(),
             edit_version: ServerAction::new(),
             hide_version: ServerAction::new(),
+            upload: upload_action(),
+            hide_image: ServerAction::new(),
         }
     }
 
@@ -41,6 +46,8 @@ impl PageActions {
             + self.hide_game.version().get()
             + self.edit_version.version().get()
             + self.hide_version.version().get()
+            + self.upload.version().get()
+            + self.hide_image.version().get()
     }
 }
 
@@ -79,6 +86,7 @@ fn GameView(
     config: Result<Recommendation, ServerFnError>,
     version: Option<i64>,
 ) -> impl IntoView {
+    let actions = expect_context::<PageActions>();
     let selected: Option<VersionInfo> = version.and_then(|v| game.versions.iter().find(|x| x.id == v).cloned());
     let slug = game.slug.clone();
     let report_href = match version {
@@ -91,12 +99,22 @@ fn GameView(
         None => rs,
     });
 
+    let (shots_name, shots_slug, screenshots) = (game.name.clone(), game.slug.clone(), game.screenshots.clone());
+    let shots = view! {
+        <Window title="Screenshots" class="shots-win">
+            <Gallery name=shots_name screenshots hide=actions.hide_image />
+            <ActionError action=actions.hide_image />
+            <UploadForm slug=shots_slug action=actions.upload />
+        </Window>
+    };
+
     view! {
         <Title text=title.clone() />
         <div class="row-top">
             <GameHeader game=game.clone() report_href=report_href.clone() />
             <Versions game=game.clone() selected=version />
         </div>
+        {shots}
         {selected.map(|v| view! { <VersionFiles slug=slug.clone() version=v /> })}
         <div class="row-2">
             <ConfigWindow slug=slug.clone() config />
@@ -117,6 +135,16 @@ fn GameHeader(game: GameDetail, report_href: String) -> impl IntoView {
     let edit = game.clone();
     view! {
         <Window title=game.name.to_uppercase() class="game-head">
+            <div class="head-row">
+            {game.box_shot.clone().map(|image| {
+                let id = image.id;
+                view! {
+                    <div class="head-box">
+                        <Shot image alt=format!("The box of {}", game.name) />
+                        <HideShot id action=actions.hide_image />
+                    </div>
+                }
+            })}
             <div class="head-body">
                 <h1 class="game-name">
                     {game.name.clone()}
@@ -185,6 +213,7 @@ fn GameHeader(game: GameDetail, report_href: String) -> impl IntoView {
                                 </div>
                     }
                 }}
+            </div>
             </div>
         </Window>
     }

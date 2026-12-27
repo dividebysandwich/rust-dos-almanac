@@ -1132,6 +1132,145 @@ async fn markup_in_a_mapping_s_words_is_shown_as_text() {
     assert!(!page.contains("<script>alert(1)"), "as text only");
 }
 
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(width, height, |x, y| image::Rgb([x as u8, y as u8, 0]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+/// Send `body` as it is, for uploads; the answer with its headers.
+async fn raw(c: &Client, method: Method, uri: &str, kind: &str, body: Vec<u8>, token: Option<&str>, peer: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut req = Request::builder().method(method).uri(uri).header("content-type", kind);
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    let mut req = req.body(Body::from(body)).unwrap();
+    let addr: SocketAddr = format!("{peer}:443").parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(addr));
+    let _no_route_list = ROUTE_LIST.read().await;
+    let res = c.app.clone().oneshot(req).await.unwrap();
+    let (parts, body) = res.into_parts();
+    (parts.status, parts.headers, body.collect().await.unwrap().to_bytes().to_vec())
+}
+
+/// Anybody's picture shows once staff approved it, staff's at once.
+#[tokio::test]
+async fn pictures_wait_for_staff_and_then_show() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap();
+    c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    let game = async || c.get("/api/v1/games/doom").await.1;
+    let send = async |kind: &str, file: Vec<u8>, token: Option<&str>, peer: &str| {
+        let uri = format!("/api/v1/games/doom/images?kind={kind}");
+        let (s, _, body) = raw(&c, Method::POST, &uri, "application/octet-stream", file, token, peer).await;
+        (s, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let staff = async |method: Method, uri: &str, body: Option<Value>| c.call(method, uri, body, Some(token), "198.51.100.9", None).await;
+    let status = async |uri: &str, token: Option<&str>| raw(&c, Method::GET, uri, "text/plain", Vec::new(), token, "203.0.113.9").await.0;
+
+    // An anonymous one waits, and only staff can fetch it.
+    let (s, shot) = send("screenshot", png(640, 400), None, "203.0.113.2").await;
+    assert_eq!((s, &shot["approved"], &shot["source"]), (StatusCode::OK, &json!(false), &Value::Null), "{shot}");
+    let (url, thumb) = (shot["url"].as_str().unwrap(), shot["thumb_url"].as_str().unwrap());
+    assert_eq!(game().await["screenshots"], json!([]));
+    assert_eq!((status(url, None).await, status(thumb, None).await), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+    assert_eq!(status(url, Some(token)).await, StatusCode::OK);
+    let (_, waiting) = staff(Method::GET, "/api/v1/moderation/images", None).await;
+    assert_eq!((&waiting[0]["game_slug"], &waiting[0]["image"]["id"]), (&json!("doom"), &shot["id"]));
+
+    // Nobody else decides on it.
+    let one = format!("/api/v1/images/{}", shot["id"]);
+    let show = json!({"approved": true});
+    for (method, body) in [(Method::PATCH, Some(show.clone())), (Method::DELETE, None)] {
+        assert_eq!(c.call(method, &one, body, None, "203.0.113.2", None).await.0, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(c.get("/api/v1/moderation/images").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(staff(Method::PATCH, &one, Some(show.clone())).await.0, StatusCode::OK);
+    assert_eq!(game().await["screenshots"][0]["id"], shot["id"]);
+    let (s, headers, file) = raw(&c, Method::GET, thumb, "text/plain", Vec::new(), None, "203.0.113.9").await;
+    assert_eq!((s, &headers["content-type"], &headers["x-content-type-options"]), (StatusCode::OK, &"image/png".parse().unwrap(), &"nosniff".parse().unwrap()));
+    assert_eq!(image::load_from_memory(&file).unwrap().width(), 320);
+    let (_, page) = c.get("/games/doom").await;
+    assert!(page.as_str().unwrap().contains(thumb));
+
+    // A game has one box shot: the next one takes its place, in lists too.
+    let (_, first) = send("box", png(300, 400), Some(token), "198.51.100.9").await;
+    assert_eq!(first["approved"], true);
+    let (_, second) = send("box", png(300, 401), Some(token), "198.51.100.9").await;
+    assert_eq!(game().await["box_shot"]["id"], second["id"]);
+    assert_eq!(c.get("/api/v1/games").await.1[0]["box_shot"]["id"], second["id"]);
+    assert!(c.get("/").await.1.as_str().unwrap().contains(second["thumb_url"].as_str().unwrap()));
+    assert_eq!(status(first["url"].as_str().unwrap(), None).await, StatusCode::NOT_FOUND);
+
+    // A hidden game's pictures are hidden with it.
+    staff(Method::PATCH, "/api/v1/games/doom", Some(json!({"hidden": true}))).await;
+    assert_eq!(status(url, None).await, StatusCode::NOT_FOUND);
+    staff(Method::PATCH, "/api/v1/games/doom", Some(json!({"hidden": false}))).await;
+    assert_eq!(status(url, None).await, StatusCode::OK);
+
+    // So is everything from a source that staff hide; deleting is for good.
+    let source = waiting[0]["image"]["source"].clone();
+    let (_, hidden) = staff(Method::POST, "/api/v1/moderation/hide-source", Some(json!({"source": source}))).await;
+    assert_eq!(hidden["hidden"], 1);
+    assert_eq!(status(url, None).await, StatusCode::NOT_FOUND);
+    assert_eq!(staff(Method::DELETE, &one, None).await.0, StatusCode::OK);
+    assert_eq!(status(url, Some(token)).await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn uploads_have_limits() {
+    let (c, _) = Client::new().await;
+    c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    let send = async |uri: &str, file: Vec<u8>, peer: &str| raw(&c, Method::POST, uri, "image/png", file, None, peer).await.0;
+    let uri = "/api/v1/games/doom/images?kind=screenshot";
+    // What is refused costs nothing of the budget.
+    for _ in 0..6 {
+        assert_eq!(send(uri, b"<svg/>".to_vec(), "203.0.113.2").await, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert_eq!(send(uri, vec![0; 9 * 1024 * 1024], "203.0.113.2").await, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(send("/api/v1/games/doom/images?kind=manual", png(9, 9), "203.0.113.2").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(send("/api/v1/games/quake/images?kind=box", png(9, 9), "203.0.113.2").await, StatusCode::NOT_FOUND);
+    for _ in 0..5 {
+        assert_eq!(send(uri, png(9, 9), "203.0.113.2").await, StatusCode::OK);
+    }
+    assert_eq!(send(uri, png(9, 9), "203.0.113.2").await, StatusCode::TOO_MANY_REQUESTS);
+    // At most 12 of a game wait, whoever sent them.
+    for n in 0..7 {
+        assert_eq!(send(uri, png(9, 9), &format!("203.0.113.{}", 10 + n)).await, StatusCode::OK);
+    }
+    assert_eq!(send(uri, png(9, 9), "203.0.113.30").await, StatusCode::CONFLICT);
+}
+
+/// The website's form, as a browser posts it.
+#[tokio::test]
+async fn the_upload_form_takes_a_picture() {
+    use leptos::server_fn::ServerFn;
+    let (c, _) = Client::new().await;
+    c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    let form = |file: &[u8]| {
+        let mut body = Vec::new();
+        for (name, value) in [("slug", "doom"), ("kind", "box")] {
+            body.extend_from_slice(format!("--XX\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+        }
+        body.extend_from_slice(b"--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n");
+        body.extend_from_slice(file);
+        body.extend_from_slice(b"\r\n--XX--\r\n");
+        body
+    };
+    let url = rust_dos_almanac::app::fns::UploadImage::url();
+    let send = async |file: &[u8]| {
+        let (s, _, body) = raw(&c, Method::POST, url, "multipart/form-data; boundary=XX", form(file), None, "203.0.113.2").await;
+        (s, String::from_utf8_lossy(&body).into_owned())
+    };
+    let (s, body) = send(&png(30, 40)).await;
+    assert_eq!((s, body.as_str()), (StatusCode::OK, r#"{"slug":"doom","approved":false}"#));
+    let (s, body) = send(&vec![0; 9 * 1024 * 1024]).await;
+    assert!(s.is_server_error() && body.contains("larger than 8 MB"), "{s} {body}");
+}
+
 /// Saved text is text wherever a page shows it, in the fields of the forms
 /// that correct it too: a version's files and launch notes, a report's
 /// notes, gamepad mapping and staff's words on it, and the game's name.

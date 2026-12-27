@@ -597,3 +597,46 @@ select.input option { background: var(--cyan); color: var(--black); }
 .launch-path { overflow-wrap: anywhere; }
 .launch-notes { white-space: pre-wrap; }
 .launch-compare { display: flex; flex-wrap: wrap; gap: 0 3ch; }
+
+/* ─── Pictures ──────────────────────────────────────────────────────── */
+
+.shot { display: block; background: var(--black); }
+.shot img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.shot:hover, .shot:focus-visible { outline: calc(var(--px) * 2) solid var(--yellow); }
+
+.head-row { display: flex; flex-wrap: wrap; gap: 1em 3ch; align-items: flex-start; }
+.head-row > .head-body { flex: 1 1 28ch; min-width: 0; }
+.head-box { display: grid; gap: 1em; justify-items: start; }
+.head-box .shot { background: none; }
+.head-box .shot img { width: auto; height: auto; max-width: 20ch; max-height: 13em; }
+
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(24ch, 100%), 1fr)); gap: 1em 2ch; }
+.gallery li { display: grid; gap: 1em; align-content: start; min-width: 0; }
+.gallery .shot { aspect-ratio: 4 / 3; }
+
+/* The list's small box shots: three rows high at most. */
+.list .box-col { width: 1px; padding: 0; }
+.box-col img { display: block; max-width: 8ch; max-height: 3em; }
+
+input[type="file"] { width: 100%; min-width: 0; height: 1em; line-height: 1; }
+input[type="file"]::file-selector-button {
+  height: 1em;
+  margin: 0 2ch 0 0;
+  padding: 0 1ch;
+  border: 0;
+  background: var(--green);
+  color: var(--black);
+  font: inherit;
+  cursor: pointer;
+}
+input[type="file"]:focus-visible::file-selector-button { color: var(--white); }
+
+/* These forms are gray in a blue window. */
+.win:not(.dialog) details.edit .hint { color: var(--dgray); }
+
+@container desk (max-width: 80ch) {
+  .gallery { grid-template-columns: repeat(auto-fill, minmax(min(16ch, 100%), 1fr)); }
+  .games .box-col { float: right; width: auto; }
+  .games .box-col:empty { display: none; }
+  .games tr { display: flow-root; }
+}

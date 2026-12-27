@@ -2,6 +2,7 @@
 
 pub mod blessing;
 pub mod game;
+pub mod game_image;
 pub mod game_version;
 pub mod moderation_log;
 pub mod report;

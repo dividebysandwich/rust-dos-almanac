@@ -226,7 +226,66 @@ pub struct GameSummary {
     /// The platforms of its visible versions that have one.
     #[serde(default)]
     pub platforms: Vec<Platform>,
+    #[serde(default)]
+    pub box_shot: Option<ImageInfo>,
     pub updated_at: i64,
+}
+
+/// The largest picture file taken, in bytes.
+pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// What a game's picture shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageKind {
+    Box,
+    Screenshot,
+}
+
+impl ImageKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImageKind::Box => "box",
+            ImageKind::Screenshot => "screenshot",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [ImageKind::Box, ImageKind::Screenshot].into_iter().find(|k| k.as_str() == s)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageKind::Box => "Box shot",
+            ImageKind::Screenshot => "Screenshot",
+        }
+    }
+}
+
+/// A box shot or screenshot of a game.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImageInfo {
+    pub id: i64,
+    pub kind: ImageKind,
+    /// Paths on this server.
+    pub url: String,
+    pub thumb_url: String,
+    pub width: i32,
+    pub height: i32,
+    /// Whether everybody sees it. An anonymous one waits for staff first.
+    pub approved: bool,
+    pub created_at: i64,
+    /// Where it came from, for staff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// A picture that waits for staff, with its game.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModImage {
+    pub game_slug: String,
+    pub game_name: String,
+    pub image: ImageInfo,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -243,6 +302,10 @@ pub struct GameDetail {
     /// The platforms of its versions that have one.
     #[serde(default)]
     pub platforms: Vec<Platform>,
+    #[serde(default)]
+    pub box_shot: Option<ImageInfo>,
+    #[serde(default)]
+    pub screenshots: Vec<ImageInfo>,
     pub created_at: i64,
     pub updated_at: i64,
 }

@@ -12,7 +12,7 @@ license = "GPL-2.0"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-leptos = "0.8.22"
+leptos = { version = "0.8.22", features = ["multipart"] }
 leptos_router = "0.8"
 leptos_meta = "0.8"
 serde = { version = "1", features = ["derive"] }
@@ -44,6 +44,7 @@ thiserror = { version = "2", optional = true }
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter"] }
 rpassword = { version = "7", optional = true }
+image = { version = "0.25", optional = true, default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 
 [features]
 hydrate = ["leptos/hydrate", "dep:console_error_panic_hook", "dep:wasm-bindgen", "dep:web-sys"]
@@ -53,6 +54,7 @@ ssr = [
   "dep:sea-orm", "dep:migration", "dep:argon2", "dep:governor", "dep:ipnet",
   "dep:hmac", "dep:sha2", "dep:rand", "dep:hex", "dep:clap", "dep:anyhow",
   "dep:thiserror", "dep:tracing", "dep:tracing-subscriber", "dep:rpassword",
+  "dep:image",
 ]
 
 [dev-dependencies]

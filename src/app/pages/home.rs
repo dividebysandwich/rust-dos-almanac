@@ -257,6 +257,9 @@ pub fn GameList(games: Vec<GameSummary>) -> impl IntoView {
                     <th scope="col" class="lamp-col">
                         <span class="sr-only">"Rating"</span>
                     </th>
+                    <th scope="col" class="box-col">
+                        <span class="sr-only">"Box"</span>
+                    </th>
                     <th scope="col">"Game"</th>
                     <th scope="col">"Platform"</th>
                     <th scope="col">"Year"</th>
@@ -274,6 +277,9 @@ pub fn GameList(games: Vec<GameSummary>) -> impl IntoView {
                             <tr class:is-hidden=g.hidden>
                                 <td class="lamp-col">
                                     <Light rating=g.rating.overall />
+                                </td>
+                                <td class="box-col">
+                                    {g.box_shot.map(|b| view! { <img src=b.thumb_url alt="" loading="lazy" /> })}
                                 </td>
                                 <td class="name">
                                     <A href=href>{g.name}</A>

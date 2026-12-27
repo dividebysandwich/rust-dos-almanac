@@ -2,6 +2,7 @@
 //! checks what it may do itself, so neither front end can forget a check.
 
 pub mod games;
+pub mod images;
 pub mod moderation;
 pub mod reports;
 pub mod users;

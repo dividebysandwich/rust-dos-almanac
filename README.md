@@ -14,6 +14,8 @@ rust-dos.com's Turbo Vision desktop, and a JSON API Rust-DOS can query.
   recommended mapping, taken whole from one report.
 - A report can hold the two speeds the player tried the game at. A game's
   speed range is the medians of the green reports'.
+- Games have a box shot and screenshots. Anyone can upload them; one from
+  somebody who isn't staff shows once a moderator has approved it.
 - Moderators and admins can edit or hide anything, write experience
   descriptions, and **bless** one report per game + version, which then
   overrides the consensus.
@@ -76,6 +78,8 @@ stops with an error if the database lacks an earlier migration.
 | `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10; `launch`, how Rust-DOS starts the game (below); `gamepad`, the lines of its gamepad mapping, or `null`; and `speed_range`, or `null` |
 | `GET /games/{slug}/reports` | all | |
 | `POST /games`, `POST /games/{slug}/versions`, `POST /reports` | all, rate limited | |
+| `POST /games/{slug}/images?kind=box\|screenshot` | all, rate limited | The body is the picture's file (below) |
+| `PATCH /images/{id}`, `DELETE /images/{id}`, `GET /moderation/images` | staff | `{"approved": true}` shows a picture, `false` hides it; deleting is for good; the pictures waiting for approval |
 | `PATCH /games/{slug}`, `PATCH /versions/{id}` | staff, or the adder's `key` | Edit; staff may also `{"hidden": true}` |
 | `PATCH /reports/{id}` | staff | Edit, or `{"hidden": true}` |
 | `POST /reports/{id}/bless`, `DELETE /games/{slug}/blessing?version=` | staff | |
@@ -190,7 +194,17 @@ their default too. The values taken out stay in the table
 that the edit names. A migration did the same for the reports stored
 before, and undoing it (`migrate --undo`) puts them
 back. That takes back the migrations after it too, so the reports lose their
-gamepad mappings and speed ranges.
+gamepad mappings and speed ranges, and the games their pictures.
+
+Pictures are PNG, JPEG, WebP or GIF files of at most 8 MB and 6000 pixels a
+side. The server decodes each and writes it anew, at most 1600 pixels a side
+and without its metadata, with a thumbnail of at most 320, and keeps both in
+the database (`game_images`), so a backup of the database has them. `GET
+/games` answers with `box_shot`, and `GET /games/{slug}` with `box_shot` and
+`screenshots`: `url` and `thumb_url` (`/images/{id}`, `/images/{id}/thumb`),
+`width` and `height`. A game shows one box shot and up to 24 screenshots.
+Approving another box shot puts the one before back among those that wait. At
+most 12 pictures of a game wait for approval, and 300 in all; more get 409.
 
 Versions keep how Rust-DOS starts them, for its `[launch]` section: the
 DOS paths of the game's program and of its installer, a kind, and notes.

@@ -2,7 +2,7 @@ use super::reports::infos;
 use super::{id32, log_action};
 use crate::model::{LaunchInfo, ModLogEntry, ModReport};
 use crate::server::auth::Actor;
-use crate::server::entities::{game, game_version, moderation_log, report, user};
+use crate::server::entities::{game, game_image, game_version, moderation_log, report, user};
 use crate::server::error::{Error, Result};
 use crate::server::state::AppState;
 use sea_orm::sea_query::Expr;
@@ -51,7 +51,7 @@ pub async fn reports(db: &DatabaseConnection, actor: &Actor, hidden_only: bool, 
 }
 
 /// Hide everything one source submitted: the answer to a spam run.
-/// Returns how many games, versions and reports were hidden.
+/// Returns how many games, versions, reports and pictures were hidden.
 pub async fn hide_source(state: &AppState, actor: &Actor, source: &str) -> Result<u64> {
     let staff = actor.staff()?.clone();
     let source = source.trim();
@@ -77,6 +77,14 @@ pub async fn hide_source(state: &AppState, actor: &Actor, source: &str) -> Resul
     n += game::Entity::update_many()
         .col_expr(game::Column::Hidden, Expr::value(true))
         .filter(game::Column::SourceHash.eq(source))
+        .exec(&txn)
+        .await?
+        .rows_affected;
+    n += game_image::Entity::update_many()
+        .col_expr(game_image::Column::Approved, Expr::value(false))
+        .filter(game_image::Column::SourceHash.eq(source))
+        .filter(game_image::Column::UserId.is_null())
+        .filter(game_image::Column::Approved.eq(true))
         .exec(&txn)
         .await?
         .rows_affected;

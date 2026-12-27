@@ -6,6 +6,7 @@ pub mod db;
 pub mod dry_run;
 pub mod entities;
 pub mod error;
+pub mod picture;
 pub mod ratelimit;
 pub mod recommend;
 pub mod service;
@@ -14,10 +15,11 @@ pub mod state;
 use crate::app::{App, shell};
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::Request;
-use axum::response::IntoResponse;
-use axum::routing::post;
+use auth::Actor;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{Request, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use clap::Parser;
 use config::{Cli, Command, Config};
 use leptos::prelude::*;
@@ -35,11 +37,30 @@ async fn server_fn_handler(State(state): State<AppState>, req: Request<Body>) ->
     handle_server_fns_with_context(move || provide_context(state.clone()), req).await
 }
 
+/// `/images/{id}` and `/images/{id}/thumb`. A picture never changes under
+/// its id, but staff may take it away, so caches keep it for a day.
+async fn image_file(state: AppState, actor: Actor, id: i64, thumb: bool) -> error::Result<Response> {
+    let f = service::images::file(&state.db, &actor, id, thumb).await?;
+    let cache = if f.public { "public, max-age=86400" } else { "private, no-store" };
+    let headers = [(header::CONTENT_TYPE, f.mime.as_str()), (header::CACHE_CONTROL, cache), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")];
+    Ok((headers, f.data).into_response())
+}
+
+async fn image(State(s): State<AppState>, actor: Actor, Path(id): Path<i64>) -> error::Result<Response> {
+    image_file(s, actor, id, false).await
+}
+
+async fn image_thumb(State(s): State<AppState>, actor: Actor, Path(id): Path<i64>) -> error::Result<Response> {
+    image_file(s, actor, id, true).await
+}
+
 pub fn router(state: AppState) -> Router {
     let routes = generate_route_list(App);
     Router::new()
         .nest("/api/v1", api::router(state.clone()))
         .route(&format!("{SERVER_FN_PREFIX}/{{*fn_name}}"), post(server_fn_handler).get(server_fn_handler))
+        .route("/images/{id}", get(image))
+        .route("/images/{id}/thumb", get(image_thumb))
         .leptos_routes_with_context(
             &state,
             routes,

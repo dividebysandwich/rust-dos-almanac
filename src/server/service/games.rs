@@ -1,4 +1,4 @@
-use super::{Editor, editor, id32, key_hash, log_action, log_owner_edit, ratings_by};
+use super::{Editor, editor, id32, images, key_hash, log_action, log_owner_edit, ratings_by};
 use crate::model::*;
 use crate::server::auth::{Actor, now};
 use crate::server::entities::{game, game_version, report, version_archive, version_file};
@@ -162,7 +162,7 @@ async fn platforms_by(db: &DatabaseConnection, game_ids: Vec<i32>) -> Result<Has
     Ok(out)
 }
 
-fn summary(g: &game::Model, rating: RatingSummary, platforms: Vec<Platform>) -> GameSummary {
+fn summary(g: &game::Model, rating: RatingSummary, platforms: Vec<Platform>, box_shot: Option<ImageInfo>) -> GameSummary {
     GameSummary {
         id: g.id.into(),
         slug: g.slug.clone(),
@@ -172,17 +172,19 @@ fn summary(g: &game::Model, rating: RatingSummary, platforms: Vec<Platform>) -> 
         hidden: g.hidden,
         rating,
         platforms,
+        box_shot,
         updated_at: g.updated_at,
     }
 }
 
-async fn summaries(db: &DatabaseConnection, games: Vec<game::Model>) -> Result<Vec<GameSummary>> {
+async fn summaries(db: &DatabaseConnection, actor: &Actor, games: Vec<game::Model>) -> Result<Vec<GameSummary>> {
     let ids: Vec<i32> = games.iter().map(|g| g.id).collect();
     let mut ratings = ratings_by(db, report::Column::GameId.is_in(ids.clone()), |r| Some(r.game_id)).await?;
+    let mut boxes = images::box_shots(db, actor, ids.clone()).await?;
     let mut platforms = platforms_by(db, ids).await?;
     Ok(games
         .iter()
-        .map(|g| summary(g, ratings.remove(&g.id).unwrap_or_default(), platforms.remove(&g.id).unwrap_or_default()))
+        .map(|g| summary(g, ratings.remove(&g.id).unwrap_or_default(), platforms.remove(&g.id).unwrap_or_default(), boxes.remove(&g.id)))
         .collect())
 }
 
@@ -209,13 +211,13 @@ pub async fn search(db: &DatabaseConnection, actor: &Actor, q: &str, platform: P
     }
     query = if key.is_empty() { query.order_by_desc(game::Column::UpdatedAt) } else { query.order_by_asc(game::Column::Name) };
     let games = query.limit(PAGE_SIZE).offset(page.min(10_000) * PAGE_SIZE).all(db).await?;
-    summaries(db, games).await
+    summaries(db, actor, games).await
 }
 
 pub async fn hidden_games(db: &DatabaseConnection, actor: &Actor) -> Result<Vec<GameSummary>> {
     actor.staff()?;
     let games = game::Entity::find().filter(game::Column::Hidden.eq(true)).order_by_desc(game::Column::UpdatedAt).all(db).await?;
-    summaries(db, games).await
+    summaries(db, actor, games).await
 }
 
 /// A game by slug, if the actor may see it.
@@ -262,6 +264,7 @@ pub async fn detail(db: &DatabaseConnection, actor: &Actor, g: game::Model) -> R
     platforms.dedup();
     let game_rating = ratings_by(db, report::Column::GameId.eq(g.id), |_| Some(g.id)).await?.remove(&g.id).unwrap_or_default();
     let mut by_version = ratings_by(db, report::Column::GameId.eq(g.id), |r| r.version_id).await?;
+    let (box_shot, screenshots) = images::of_game(db, actor, g.id).await?;
     Ok(GameDetail {
         id: g.id.into(),
         slug: g.slug,
@@ -285,6 +288,8 @@ pub async fn detail(db: &DatabaseConnection, actor: &Actor, g: game::Model) -> R
             .collect(),
         rating: game_rating,
         platforms,
+        box_shot,
+        screenshots,
         created_at: g.created_at,
         updated_at: g.updated_at,
     })

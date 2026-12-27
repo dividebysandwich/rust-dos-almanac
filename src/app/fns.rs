@@ -10,12 +10,13 @@
 use crate::model::*;
 use crate::speed_range::SpeedRange;
 use leptos::prelude::*;
+use leptos::server_fn::codec::{MultipartData, MultipartFormData};
 use std::collections::HashMap;
 
 #[cfg(feature = "ssr")]
 mod ssr {
     pub use crate::server::auth::{self, Actor};
-    pub use crate::server::service::{games, moderation, reports, users};
+    pub use crate::server::service::{games, images, moderation, reports, users};
     pub use crate::server::state::AppState;
     use leptos::prelude::*;
 
@@ -332,6 +333,65 @@ pub async fn set_game_hidden(slug: String, hidden: bool) -> Result<(), ServerFnE
     let (state, actor) = ctx().await?;
     games::update(&state, &actor, &slug, GamePatch { hidden: Some(hidden), ..Default::default() }).await?;
     Ok(())
+}
+
+/// A picture was added, to say so on its game's page.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ImageAdded {
+    pub slug: String,
+    /// Shown already; else it waits for staff.
+    pub approved: bool,
+}
+
+/// The form's `slug`, `kind` and `file`.
+#[server(prefix = "/_sfn", input = MultipartFormData)]
+pub async fn upload_image(data: MultipartData) -> Result<ImageAdded, ServerFnError> {
+    let (state, actor) = ctx().await?;
+    let mut data = data.into_inner().ok_or_else(|| ServerFnError::new("no form"))?;
+    let lost = |_| ServerFnError::new("the picture didn't arrive whole");
+    let (mut slug, mut kind, mut file) = (String::new(), String::new(), Vec::new());
+    let mut read = 0;
+    while let Some(mut field) = data.next_field().await.map_err(lost)? {
+        let name = field.name().unwrap_or_default().to_string();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(lost)? {
+            // All fields together, so that no other one is a way around it.
+            read += chunk.len();
+            if read > MAX_IMAGE_BYTES + 1024 {
+                return Err(images::too_large().into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        match name.as_str() {
+            "slug" => slug = String::from_utf8_lossy(&bytes).into_owned(),
+            "kind" => kind = String::from_utf8_lossy(&bytes).into_owned(),
+            "file" => file = bytes,
+            _ => {}
+        }
+    }
+    let kind = ImageKind::parse(&kind).ok_or_else(|| ServerFnError::new("say what the picture shows"))?;
+    let added = images::add(&state, &actor, &slug, kind, file).await?;
+    Ok(ImageAdded { slug, approved: added.approved })
+}
+
+#[server(prefix = "/_sfn")]
+pub async fn approve_image(id: i64, approved: bool) -> Result<(), ServerFnError> {
+    let (state, actor) = ctx().await?;
+    images::set_approved(&state, &actor, id, approved).await?;
+    Ok(())
+}
+
+#[server(prefix = "/_sfn")]
+pub async fn delete_image(id: i64) -> Result<(), ServerFnError> {
+    let (state, actor) = ctx().await?;
+    images::delete(&state, &actor, id).await?;
+    Ok(())
+}
+
+#[server(prefix = "/_sfn")]
+pub async fn waiting_images() -> Result<Vec<ModImage>, ServerFnError> {
+    let (state, actor) = ctx().await?;
+    Ok(images::waiting(&state.db, &actor).await?)
 }
 
 #[server(prefix = "/_sfn")]

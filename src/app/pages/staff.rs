@@ -1,5 +1,6 @@
 use super::game::Field;
 use super::home::{GameList, urlencode};
+use super::images::Waiting;
 use crate::app::components::{ActionError, Dialog, ErrorLine, GamepadMapping, LaunchView, Light, SettingChips, Window, date, error_text};
 use crate::app::fns::*;
 use crate::app::use_session;
@@ -63,7 +64,10 @@ pub fn ModerationPage() -> impl IntoView {
 
     let hide = ServerAction::<SetReportHidden>::new();
     let hide_src = ServerAction::<HideSource>::new();
+    let approve = ServerAction::<ApproveImage>::new();
+    let delete = ServerAction::<DeleteImage>::new();
     let generation = move || hide.version().get() + hide_src.version().get();
+    let images = Resource::new(move || (generation(), approve.version().get(), delete.version().get()), |_| waiting_images());
     let reports = Resource::new(move || (hidden_only(), source(), page(), generation()), |(h, s, p, _)| mod_reports(h, s, p));
     let games = Resource::new(generation, |_| hidden_games());
 
@@ -77,6 +81,7 @@ pub fn ModerationPage() -> impl IntoView {
                     }
                     let reports = reports.await;
                     let games = games.await;
+                    let images = images.await;
                     view! {
                         <div class="row-top">
                             <Dialog title="Filter" class="filter">
@@ -103,7 +108,7 @@ pub fn ModerationPage() -> impl IntoView {
                                         view! {
                                             <ActionForm action=hide_src attr:class="form danger-zone">
                                                 <input type="hidden" name="source" value=source() />
-                                                <p>"Hide every anonymous report, game and version from this source:"</p>
+                                                <p>"Hide every anonymous report, game, version and picture from this source:"</p>
                                                 <button type="submit" class="btn">
                                                     "Hide all from source"
                                                 </button>
@@ -121,6 +126,14 @@ pub fn ModerationPage() -> impl IntoView {
                                 }}
                             </Window>
                         </div>
+                        <Window title="Pictures to look at">
+                            <ActionError action=approve />
+                            <ActionError action=delete />
+                            {match images {
+                                Ok(images) => view! { <Waiting images approve delete /> }.into_any(),
+                                Err(e) => view! { <ErrorLine message=error_text(&e) /> }.into_any(),
+                            }}
+                        </Window>
                         <Window title=if hidden_only() { "Hidden reports" } else { "Latest reports" }>
                             <ActionError action=hide />
                             {match reports {

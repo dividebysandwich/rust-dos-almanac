@@ -3,10 +3,11 @@
 use super::auth::Actor;
 use super::recommend;
 use super::error::{Error, Result};
-use super::service::{games, moderation, reports, users};
+use super::service::{games, images, moderation, reports, users};
 use super::state::AppState;
 use crate::model::*;
-use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderValue, Method, header, request::Parts};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -31,12 +32,15 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/games/{slug}/config", get(config))
         .route("/games/{slug}/versions", post(add_version))
         .route("/games/{slug}/blessing", axum::routing::delete(unbless))
+        .route("/games/{slug}/images", post(add_image).layer(DefaultBodyLimit::max(MAX_IMAGE_BYTES)))
+        .route("/images/{id}", patch(update_image).delete(delete_image))
         .route("/versions/{id}", patch(update_version))
         .route("/reports", post(create_report))
         .route("/reports/{id}", get(report).patch(update_report))
         .route("/reports/{id}/bless", post(bless))
         .route("/moderation/reports", get(mod_reports))
         .route("/moderation/hide-source", post(hide_source))
+        .route("/moderation/images", get(mod_images))
         .route("/moderation/log", get(mod_log))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
@@ -183,6 +187,36 @@ struct VersionQuery {
 async fn unbless(State(s): State<AppState>, actor: Actor, Path(slug): Path<String>, Query(q): Query<VersionQuery>) -> Result<Json<serde_json::Value>> {
     reports::unbless(&s, &actor, &slug, q.version).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ImageQuery {
+    #[serde(default)]
+    kind: String,
+}
+
+/// The body is the picture's file.
+async fn add_image(State(s): State<AppState>, actor: Actor, Path(slug): Path<String>, Query(q): Query<ImageQuery>, body: Bytes) -> Result<Json<ImageInfo>> {
+    let kind = ImageKind::parse(&q.kind).ok_or_else(|| Error::invalid("kind must be box or screenshot"))?;
+    Ok(Json(images::add(&s, &actor, &slug, kind, body.to_vec()).await?))
+}
+
+#[derive(Deserialize)]
+struct ImagePatch {
+    approved: bool,
+}
+
+async fn update_image(State(s): State<AppState>, actor: Actor, Path(id): Path<i64>, Json(p): Json<ImagePatch>) -> Result<Json<ImageInfo>> {
+    Ok(Json(images::set_approved(&s, &actor, id, p.approved).await?))
+}
+
+async fn delete_image(State(s): State<AppState>, actor: Actor, Path(id): Path<i64>) -> Result<Json<serde_json::Value>> {
+    images::delete(&s, &actor, id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn mod_images(State(s): State<AppState>, actor: Actor) -> Result<Json<Vec<ModImage>>> {
+    Ok(Json(images::waiting(&s.db, &actor).await?))
 }
 
 async fn update_version(State(s): State<AppState>, actor: Actor, Path(id): Path<i64>, Json(p): Json<VersionPatch>) -> Result<Json<VersionInfo>> {

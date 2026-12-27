@@ -1075,6 +1075,8 @@ async fn a_mappings_words_stay_text_in_the_report_form() {
     assert_eq!(s, StatusCode::OK);
     assert!(page.contains("&lt;/textarea&gt;&lt;b&gt;saved"));
     assert!(!page.contains("</textarea><b>saved"));
+}
+
 /// Saved text is text wherever a page shows it, in the fields of the forms
 /// that correct it too: a version's files and launch notes, a report's
 /// notes and staff's words on it, and the game's name.

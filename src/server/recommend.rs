@@ -9,6 +9,8 @@
 //! A report that holds chosen settings only (`chosen_only`) votes for
 //! nothing on each setting it leaves out: the game ran at Rust-DOS's
 //! default. Where nothing wins, the setting isn't recommended.
+//!
+//! A gamepad mapping is one report's as a whole (`gamepad_for`).
 
 use super::entities::{blessing, game, game_version, report, report_setting, user};
 use super::error::Result;
@@ -294,6 +296,39 @@ fn notes_of<'a>(reports: impl IntoIterator<Item = &'a report::Model>) -> Vec<Rep
     out
 }
 
+/// The game's gamepad mapping, one for all its versions, from the visible
+/// `reports`: a blessed one's, the one blessed for `version_id` or for the
+/// game first, then the newest blessing's. Without any, of the green
+/// reports' mappings the one that presses the same in most, as its newest
+/// report has it, and the newest of those that tie: by when they were first
+/// sent, as for the settings, since staff's edits change `updated_at`.
+/// Lines of two reports are never mixed: each says what a whole gamepad
+/// does.
+fn gamepad_for(reports: &[report::Model], blessings: &[blessing::Model], version_id: Option<i32>) -> Option<Vec<String>> {
+    let mut blessed: Vec<&blessing::Model> = blessings.iter().collect();
+    blessed.sort_by_key(|b| {
+        let place = match b.version_key {
+            key if Some(key) == version_id => 0,
+            0 => 1,
+            _ => 2,
+        };
+        (place, std::cmp::Reverse(b.blessed_at))
+    });
+    let of = |b: &blessing::Model| reports.iter().find(|r| r.id == b.report_id && r.gamepad.is_some());
+    if let Some(r) = blessed.into_iter().find_map(of) {
+        return Some(r.gamepad());
+    }
+    let mut green: Vec<&report::Model> = reports.iter().filter(|r| r.gamepad.is_some() && r.rating == Rating::Green.as_str()).collect();
+    green.sort_by_key(|r| std::cmp::Reverse((r.created_at, r.id)));
+    let mappings: Vec<Vec<String>> = green.iter().map(|r| r.gamepad()).collect();
+    let mut votes: HashMap<Vec<&str>, usize> = HashMap::new();
+    for m in &mappings {
+        *votes.entry(crate::gamepad::presses(m)).or_default() += 1;
+    }
+    let most = votes.values().copied().max()?;
+    mappings.iter().find(|m| votes[&crate::gamepad::presses(m)] == most).cloned()
+}
+
 /// The recommendation for `game`, for one version or for any.
 pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: Option<i32>) -> Result<Recommendation> {
     let versions = game_version::Entity::find().filter(game_version::Column::GameId.eq(game.id)).all(db).await?;
@@ -313,6 +348,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
 
     // A blessing for this version, then one for the whole game.
     let blessings = blessing::Entity::find().filter(blessing::Column::GameId.eq(game.id)).all(db).await?;
+    let gamepad = gamepad_for(&reports, &blessings, version_id);
     let mut keys = vec![0];
     if let Some(v) = version_id {
         keys.insert(0, v);
@@ -344,6 +380,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
             notes: notes_of([r]),
             launch,
             launch_version_id,
+            gamepad,
         });
     }
 
@@ -370,6 +407,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         notes,
         launch,
         launch_version_id,
+        gamepad,
     })
 }
 

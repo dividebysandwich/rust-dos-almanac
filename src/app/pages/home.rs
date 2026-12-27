@@ -205,7 +205,7 @@ fn ShareWindow() -> impl IntoView {
                     " sends a game profile's settings."
                 </li>
             </ul>
-            <p class="muted">"Reports carry the machine's settings, the game's details, your rating and your notes. Rust-DOS adds its version and the program's file name, size and checksums. Your drives, paths and commands are never sent."</p>
+            <p class="muted">"Reports carry the machine's settings, the game's details, your rating and your notes, and your gamepad mapping if you made one for the game. Rust-DOS adds its version and the program's file name, size and checksums. Your drives, paths and commands are never sent."</p>
         </Window>
     }
 }

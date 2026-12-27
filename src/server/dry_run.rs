@@ -1,5 +1,6 @@
 //! `migrate --dry-run`: what the migration to chosen settings would do to
-//! the stored reports, before it runs. `migrate --undo` takes it back.
+//! the stored reports, before it runs. `migrate --undo` takes it back,
+//! with the migrations after it.
 
 use migration::m20261225_000008_chosen_settings::{self as chosen, plan};
 use migration::{MigrationName, Migrator, MigratorTrait};
@@ -59,13 +60,19 @@ pub async fn chosen_settings(db: &DatabaseConnection) -> Result<String, DbErr> {
     Ok(out)
 }
 
-/// Take the migration back, if it is the last one that the database has.
-pub async fn undo_chosen_settings(db: &DatabaseConnection) -> Result<&'static str, DbErr> {
+/// Take the migration back, and those that the database had after it first,
+/// with what they stored. Says which ones.
+pub async fn undo_chosen_settings(db: &DatabaseConnection) -> Result<String, DbErr> {
     let this = chosen::Migration.name().to_string();
     let applied = Migrator::get_applied_migrations(db).await?;
-    if applied.last().is_none_or(|m| m.name() != this) {
-        return Ok("The migration to chosen settings isn't the database's last one: nothing was changed.");
+    let Some(at) = applied.iter().position(|m| m.name() == this) else {
+        return Ok("The database doesn't have the migration to chosen settings: nothing was changed.".to_string());
+    };
+    let later: Vec<&str> = applied[at + 1..].iter().map(|m| m.name()).collect();
+    Migrator::down(db, Some(later.len() as u32 + 1)).await?;
+    let mut out = "The migration to chosen settings is taken back. Starting this almanac does it again.".to_string();
+    if !later.is_empty() {
+        let _ = write!(out, " The later ones were taken back first, and what they stored is deleted: {}.", later.join(", "));
     }
-    Migrator::down(db, Some(1)).await?;
-    Ok("The migration to chosen settings is taken back. Starting this almanac does it again.")
+    Ok(out)
 }

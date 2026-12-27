@@ -1,4 +1,4 @@
-use crate::app::components::{ActionError, ErrorLine, KeyField, LaunchFields, LaunchView, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text, server_escaped};
+use crate::app::components::{ActionError, ErrorLine, GamepadMapping, KeyField, LaunchFields, LaunchView, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text, server_escaped};
 use crate::app::fns::*;
 use crate::app::use_session;
 use crate::model::{GameDetail, Recommendation, RecommendationSource, ReportInfo, Scope, VersionInfo, file_lines};
@@ -410,6 +410,15 @@ fn ConfigWindow(slug: String, config: Result<Recommendation, ServerFnError>) -> 
                         </p>
                     }
                 })}
+            {rec.gamepad
+                .clone()
+                .map(|lines| {
+                    view! {
+                        <h3 class="sub">"Gamepad mapping"</h3>
+                        <p class="muted small">"The [gamepad] section of the game's profile. Rust-DOS offers it with the settings."</p>
+                        <pre class="code gamepad">{lines.join("\n")}</pre>
+                    }
+                })}
             {move || {
                 let slug = slug.clone();
                 (blessed && session.is_staff())
@@ -488,6 +497,7 @@ fn ReportCard(slug: String, report: ReportInfo) -> impl IntoView {
                     }
                 })}
             <SettingChips settings=report.settings.clone() chosen_only=report.chosen_only />
+            <GamepadMapping lines=report.gamepad.clone() />
             {move || {
                 session
                     .is_staff()

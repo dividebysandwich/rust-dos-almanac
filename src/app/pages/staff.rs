@@ -1,6 +1,6 @@
 use super::game::Field;
 use super::home::{GameList, urlencode};
-use crate::app::components::{ActionError, Dialog, ErrorLine, LaunchView, Light, SettingChips, Window, date, error_text};
+use crate::app::components::{ActionError, Dialog, ErrorLine, GamepadMapping, LaunchView, Light, SettingChips, Window, date, error_text};
 use crate::app::fns::*;
 use crate::app::use_session;
 use crate::model::{ModReport, Role};
@@ -200,6 +200,7 @@ fn ModRow(item: ModReport, hide: ServerAction<SetReportHidden>) -> impl IntoView
             </p>
             {r.description.clone().map(|d| view! { <p class="description">{d}</p> })}
             <SettingChips settings=r.settings.clone() chosen_only=r.chosen_only />
+            <GamepadMapping lines=r.gamepad.clone() />
             {launch}
             <div class="staff-bar">
                 <ActionForm action=hide attr:class="inline">

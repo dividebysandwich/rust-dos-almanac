@@ -221,6 +221,7 @@ pub async fn submit_report(
     #[server(default)] key: String,
     #[server(default)] year: String,
     #[server(default)] publisher: String,
+    #[server(default)] gamepad: String,
     #[server(default)] settings: HashMap<String, String>,
 ) -> Result<i64, ServerFnError> {
     let (state, actor) = ctx().await?;
@@ -239,6 +240,7 @@ pub async fn submit_report(
         publisher: opt(&publisher),
         launch: None,
         game_fixes: Vec::new(),
+        gamepad: crate::gamepad::lines(&gamepad),
     };
     let r = reports::create(&state, &actor, input).await?.report;
     let v = r.version_id.map(|v| format!("?v={v}")).unwrap_or_default();
@@ -256,6 +258,7 @@ pub async fn edit_report(
     #[server(default)] description: String,
     #[server(default)] notes: String,
     #[server(default)] game_fixes: String,
+    #[server(default)] gamepad: String,
     #[server(default)] settings: HashMap<String, String>,
 ) -> Result<(), ServerFnError> {
     let (state, actor) = ctx().await?;
@@ -269,6 +272,7 @@ pub async fn edit_report(
         rust_dos_version: Some(opt(&rust_dos_version)),
         hidden: None,
         game_fixes: Some(parse_list(&game_fixes)),
+        gamepad: Some(crate::gamepad::lines(&gamepad)),
     };
     reports::update(&state, &actor, id, patch).await?;
     leptos_axum::redirect(&format!("/games/{game}#report-{id}"));

@@ -528,6 +528,9 @@ pub struct ReportInfo {
     /// know.
     #[serde(default, skip_serializing_if = "is_false")]
     pub chosen_only: bool,
+    /// The player's own gamepad mapping (`gamepad::normalize`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gamepad: Vec<String>,
 }
 
 /// What `POST /reports` answers: the report, and whether it replaced the
@@ -604,6 +607,10 @@ pub struct Recommendation {
     /// The version `launch` came from; None for the one the versions agree on.
     #[serde(default)]
     pub launch_version_id: Option<i64>,
+    /// The game's gamepad mapping, the lines of a profile's `[gamepad]`
+    /// section: one report's, for all versions. None without one.
+    #[serde(default)]
+    pub gamepad: Option<Vec<String>>,
     /// Defaults of the `[emulator]` settings `machine`, `cpu` and `memsize`
     /// that `settings` leaves out and a report had at the default, for the
     /// clients of `settings_schema::wants_hardware`.
@@ -704,6 +711,10 @@ pub struct NewReport {
     /// Rust-DOS's default: the report votes for leaving those out.
     #[serde(default)]
     pub chosen_only: bool,
+    /// The gamepad mapping the player made for the game: the lines of the
+    /// profile's `[gamepad]` section (`gamepad::normalize`).
+    #[serde(default)]
+    pub gamepad: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -754,6 +765,9 @@ pub struct ReportPatch {
     /// (`NewReport::game_fixes`); `[]` clears them.
     #[serde(default)]
     pub game_fixes: Option<Vec<String>>,
+    /// Replaces the gamepad mapping; `[]` clears it.
+    #[serde(default)]
+    pub gamepad: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -854,6 +868,8 @@ pub struct PastedConfig {
     pub key: Option<String>,
     /// (section, key, value), in the schema's order.
     pub settings: Vec<(String, String, String)>,
+    /// `[gamepad]`'s lines (`gamepad::normalize`).
+    pub gamepad: Vec<String>,
     /// Settings of the machine's sections that the almanac doesn't take
     /// (host matters such as `scale`), as `section.key`.
     pub ignored: Vec<String>,
@@ -886,6 +902,8 @@ pub fn parse_config(text: &str) -> PastedConfig {
     // Each drive's `-pregap`, from its last line Rust-DOS takes: a later
     // line for the same drive replaces an earlier one there.
     let mut drives_pregap: Vec<(String, String)> = Vec::new();
+    // Rust-DOS made the profile from a package or another configuration.
+    let mut came_with_game = false;
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -910,8 +928,16 @@ pub fn parse_config(text: &str) -> PastedConfig {
                     Ok(y) => out.year = Some(y),
                     Err(_) => out.problems.push(format!("line {}: the year '{value}' isn't a number", n + 1)),
                 },
+                "source" | "checked" => came_with_game |= !value.is_empty(),
                 _ => {}
             }
+            continue;
+        }
+        if section == "gamepad" {
+            // An input's last line counts, as in Rust-DOS.
+            let same = |l: &String| l.split_once('=').is_some_and(|(k, _)| k == key);
+            out.gamepad.retain(|l| !same(l));
+            out.gamepad.push(format!("{key}={value}"));
             continue;
         }
         if section == "drives" {
@@ -1014,6 +1040,20 @@ pub fn parse_config(text: &str) -> PastedConfig {
         out.settings.push(("emulator".into(), "cd_pregap".into(), v.into()));
     }
     out.settings.sort_by_key(|(s, k, _)| crate::settings_schema::order(s, k));
+    // So may the mapping have, and then it isn't the player's to report:
+    // Rust-DOS doesn't send it by itself either (`almanac::OwnPad`).
+    if came_with_game && !out.gamepad.is_empty() {
+        out.gamepad.clear();
+        let why = "the gamepad mapping, as the profile came with its game (if you made the mapping, copy its lines into the report)";
+        out.problems.push(why.into());
+    }
+    match crate::gamepad::normalize(&out.gamepad) {
+        Ok(lines) => out.gamepad = lines,
+        Err(e) => {
+            out.gamepad.clear();
+            out.problems.push(e);
+        }
+    }
     out
 }
 
@@ -1399,6 +1439,21 @@ KEEN4E
         let p: VersionPatch = serde_json::from_str(r#"{"launch": {"game": "C:\\A.EXE"}, "platform": "dos"}"#).unwrap();
         assert_eq!(p.platform, Some(Some(Platform::Dos)));
         assert_eq!(p.launch.unwrap().unwrap().game.as_deref(), Some(r"C:\A.EXE"));
+    }
+
+    #[test]
+    fn a_pasted_profile_gives_its_gamepad_mapping() {
+        let p = parse_config("[game]\nname=Doom\n[GamePad]\n; mine\nX=ctrl\nstart = esc Menu\nx=space Use\n");
+        assert_eq!((p.gamepad, p.problems.len()), (vec!["x=space Use".to_string(), "start=escape Menu".to_string()], 0));
+        // Taken whole or not at all, and the rest of the profile is.
+        let p = parse_config("[gamepad]\nx=space\ny=nosuchkey\n[emulator]\ncpu=486\n");
+        assert_eq!((p.gamepad.len(), p.problems.len(), p.settings.len()), (0, 1, 1));
+        // One that came with a game or in a package isn't the player's.
+        for mark in ["source=brought", "checked=true"] {
+            let p = parse_config(&format!("[gamepad]\nx=space\n[game]\n{mark}\n[emulator]\ncpu=486\n"));
+            assert_eq!((p.gamepad.len(), p.problems.len(), p.settings.len()), (0, 1, 1), "{mark}");
+        }
+        assert!(parse_config("[game]\nsource=brought\n").problems.is_empty(), "nothing is left out");
     }
 
     #[test]

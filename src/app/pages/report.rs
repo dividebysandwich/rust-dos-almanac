@@ -9,6 +9,27 @@ use leptos_meta::Title;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
+/// One of the touch settings (`touch::Touch`), empty for not given.
+#[component]
+fn TouchInput(
+    id: &'static str,
+    name: &'static str,
+    label: &'static str,
+    values: &'static [(&'static str, &'static str)],
+    value: Option<String>,
+) -> impl IntoView {
+    let chosen = move |v: &str| value.as_deref() == Some(v);
+    view! {
+        <div class="field">
+            <label for=id>{label}</label>
+            <select id=id name=name class="input">
+                <option value="">"—"</option>
+                {values.iter().map(|&(v, words)| view! { <option value=v selected=chosen(v)>{words}</option> }).collect_view()}
+            </select>
+        </div>
+    }
+}
+
 /// The fields of a report, empty or filled from `existing`.
 #[component]
 fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportInfo>) -> impl IntoView {
@@ -34,6 +55,7 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
     let fixes = existing.as_ref().map(|r| r.game_fixes.join(", ")).unwrap_or_default();
     let gamepad = existing.as_ref().map(|r| r.gamepad.join("\n")).unwrap_or_default();
     let speed_range = existing.as_ref().and_then(|r| r.speed_range).map(|r| r.to_string()).unwrap_or_default();
+    let touch = existing.as_ref().and_then(|r| r.touch.clone()).unwrap_or_default();
     // A new report may fill in what the almanac doesn't know of the game.
     let new = existing.is_none();
     let ask_year = new && game.year.is_none();
@@ -124,6 +146,9 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
             <input id="f-speed-range" name="speed_range" class="input" value=speed_range placeholder="10000-60000" />
         </div>
         <p class="hint">"Only if you played the game at both speeds: the lowest that was worth playing, and the one it ran as it should at. Leave Cycles at “—” or auto then."</p>
+        <TouchInput id="f-direct-touch" name="direct_touch" label="Touchscreen" values=&crate::touch::DIRECT value=touch.direct_touch />
+        <TouchInput id="f-touch-hold" name="touch_hold" label="Long press" values=&crate::touch::HOLD value=touch.touch_hold />
+        <p class="hint">"Only if you played the game on a touchscreen. A long press counts only where the pointer goes where you tap."</p>
         <p class="hint">"Settings you leave at “—” count as not given. Only fill in what you actually used."</p>
         <div class="settings-grid">
             {GROUPS

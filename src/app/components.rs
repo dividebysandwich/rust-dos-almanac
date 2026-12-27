@@ -436,6 +436,9 @@ fn fill_form(pasted: &crate::model::PastedConfig) -> (String, bool) {
     // As the settings: no mapping of a profile taken before this one stays.
     set("f-gamepad", "");
     set("f-speed-range", "");
+    set("f-direct-touch", "");
+    set("f-touch-hold", "");
+    let touch = pasted.touch.clone().unwrap_or_default();
     let speed_range = pasted.speed_range.map(|r| r.to_string());
     let fields = [
         ("f-name", pasted.name.as_deref(), "the name"),
@@ -444,6 +447,8 @@ fn fill_form(pasted: &crate::model::PastedConfig) -> (String, bool) {
         ("f-notes", pasted.notes.as_deref(), "the notes"),
         ("f-gamepad", Some(gamepad.as_str()).filter(|g| !g.is_empty()), "the gamepad mapping"),
         ("f-speed-range", speed_range.as_deref(), "the speed range"),
+        ("f-direct-touch", touch.direct_touch.as_deref(), "the touchscreen's use"),
+        ("f-touch-hold", touch.touch_hold.as_deref(), "the long press"),
         ("f-key", pasted.key.as_deref(), "the UUID"),
     ];
     for (id, value, what) in fields {

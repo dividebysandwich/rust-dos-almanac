@@ -14,6 +14,8 @@ rust-dos.com's Turbo Vision desktop, and a JSON API Rust-DOS can query.
   recommended mapping, taken whole from one report.
 - A report can hold the two speeds the player tried the game at. A game's
   speed range is the medians of the green reports'.
+- A report can say how the player plays the game with a finger on a
+  touchscreen. A game has what most green reports say.
 - Games have a box shot and screenshots. Anyone can upload them; one from
   somebody who isn't staff shows once a moderator has approved it.
 - Moderators and admins can edit or hide anything, write experience
@@ -76,7 +78,7 @@ stops with an error if the database lacks an earlier migration.
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
-| `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10; `launch`, how Rust-DOS starts the game (below); `gamepad`, the lines of its gamepad mapping, or `null`; and `speed_range`, or `null` |
+| `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10; `launch`, how Rust-DOS starts the game (below); `gamepad`, the lines of its gamepad mapping, or `null`; `speed_range`, or `null`; and `touch`, or `null` |
 | `GET /games/{slug}/reports` | all | |
 | `POST /games`, `POST /games/{slug}/versions`, `POST /reports` | all, rate limited | |
 | `POST /games/{slug}/images?kind=box\|screenshot` | all, rate limited | The body is the picture's file (below) |
@@ -132,6 +134,14 @@ stops with an error if the database lacks an earlier migration.
   `cycles=auto` beside it, or no `cycles`. Anything else is refused (422).
   Staff replace it with `PATCH /reports/{id}` and `speed_range` (`null`
   clears it).
+- `touch`: `{"direct_touch": "on", "touch_hold": "right"}`, how the player
+  plays the game with a finger on a touchscreen. `direct_touch` is `off` (a
+  finger moves the pointer, as on a trackpad), `on` (the pointer goes where
+  they tap) or `hidden` (as `on`, without Rust-DOS's own pointer).
+  `touch_hold` is what a long press does, `left` or `right`, and counts only
+  beside `on` or `hidden`. A key or a value that the almanac doesn't know is
+  left out and the rest is kept, so that a newer Rust-DOS can send more.
+  Staff replace it with `PATCH /reports/{id}` and `touch` (`null` clears it).
 
 `GET /games/{slug}/config` answers with one mapping as `gamepad`, the same
 kind of list, from the reports for all versions of the game: a blessed
@@ -151,6 +161,12 @@ counts, so each is a speed that somebody played at. It is `null` without any,
 and where the settings recommend another speed than `cycles=auto`. It is a
 field of its own and not in the `ini`, since a Rust-DOS before speed ranges
 can't read `cycles=auto 10000-60000`.
+
+Its `touch` is a blessed report's, chosen among several as the mapping's is.
+Else the green reports for all versions count: whether most of them tap, then
+which pointer and which long press most of those that tap have. Of two that
+tie, the newest counts. It isn't in the `ini`: it goes in a game's profile,
+and counts only on a device with a touchscreen.
 
 `POST /games` and `POST /games/{slug}/versions` take a `key` too (a
 `version` in `POST /games` takes the game's unless it has its own). With
@@ -195,7 +211,8 @@ their default too. The values taken out stay in the table
 that the edit names. A migration did the same for the reports stored
 before, and undoing it (`migrate --undo`) puts them
 back. That takes back the migrations after it too, so the reports lose their
-gamepad mappings and speed ranges, and the games their pictures (the files stay in the folder).
+gamepad mappings, speed ranges and touch settings, and the games their
+pictures (the files stay in the folder).
 
 Pictures are PNG, JPEG, WebP or GIF files of at most 8 MB and 6000 pixels a
 side. The server decodes each and writes it anew, at most 1600 pixels a side

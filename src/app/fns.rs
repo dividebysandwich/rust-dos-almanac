@@ -9,6 +9,7 @@
 
 use crate::model::*;
 use crate::speed_range::SpeedRange;
+use crate::touch::Touch;
 use leptos::prelude::*;
 use leptos::server_fn::codec::{MultipartData, MultipartFormData};
 use std::collections::HashMap;
@@ -225,6 +226,8 @@ pub async fn submit_report(
     #[server(default)] publisher: String,
     #[server(default)] gamepad: String,
     #[server(default)] speed_range: String,
+    #[server(default)] direct_touch: String,
+    #[server(default)] touch_hold: String,
     #[server(default)] settings: HashMap<String, String>,
 ) -> Result<i64, ServerFnError> {
     let (state, actor) = ctx().await?;
@@ -245,6 +248,7 @@ pub async fn submit_report(
         game_fixes: Vec::new(),
         gamepad: crate::gamepad::lines(&gamepad),
         speed_range: SpeedRange::parse(&speed_range).map_err(ServerFnError::new)?,
+        touch: Touch::new(&direct_touch, &touch_hold).checked(),
     };
     let r = reports::create(&state, &actor, input).await?.report;
     let v = r.version_id.map(|v| format!("?v={v}")).unwrap_or_default();
@@ -264,6 +268,8 @@ pub async fn edit_report(
     #[server(default)] game_fixes: String,
     #[server(default)] gamepad: String,
     #[server(default)] speed_range: String,
+    #[server(default)] direct_touch: String,
+    #[server(default)] touch_hold: String,
     #[server(default)] settings: HashMap<String, String>,
 ) -> Result<(), ServerFnError> {
     let (state, actor) = ctx().await?;
@@ -279,6 +285,7 @@ pub async fn edit_report(
         game_fixes: Some(parse_list(&game_fixes)),
         gamepad: Some(crate::gamepad::lines(&gamepad)),
         speed_range: Some(SpeedRange::parse(&speed_range).map_err(ServerFnError::new)?),
+        touch: Some(Touch::new(&direct_touch, &touch_hold).checked()),
     };
     reports::update(&state, &actor, id, patch).await?;
     leptos_axum::redirect(&format!("/games/{game}#report-{id}"));

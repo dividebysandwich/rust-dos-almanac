@@ -583,3 +583,13 @@ pub fn LaunchFields(#[prop(default = None)] value: Option<crate::model::LaunchIn
         </div>
     }
 }
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::server_escaped;
+
+    #[test]
+    fn text_for_a_field_ends_no_field() {
+        assert_eq!(server_escaped("a </textarea> & <b>"), "a &lt;/textarea&gt; &amp; &lt;b&gt;");
+    }
+}

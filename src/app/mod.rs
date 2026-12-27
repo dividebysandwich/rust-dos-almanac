@@ -5,6 +5,7 @@ pub mod fns;
 mod pages;
 
 use crate::model::{Role, UserInfo};
+use components::server_escaped;
 use fns::{Login, Logout, current_user};
 use leptos::prelude::*;
 use leptos_meta::{Link, Meta, MetaTags, Stylesheet, Title, provide_meta_context};
@@ -69,7 +70,7 @@ pub fn App() -> impl IntoView {
     view! {
         <Stylesheet id="leptos" href="/pkg/rust-dos-almanac.css" />
         <Link rel="icon" href="/favicon.svg" type_="image/svg+xml" />
-        <Title formatter=|t: String| if t.is_empty() { "Rust-DOS Almanac".to_string() } else { format!("{t} · Rust-DOS Almanac") } />
+        <Title formatter=|t: String| server_escaped(if t.is_empty() { "Rust-DOS Almanac".to_string() } else { format!("{t} · Rust-DOS Almanac") }) />
         <Meta name="description" content="Which Rust-DOS settings make a DOS or Windows game run well: community reports, a stoplight rating and recommended configurations." />
         <Router>
             <MenuBar />

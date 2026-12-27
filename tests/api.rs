@@ -10,15 +10,15 @@ use rust_dos_almanac::model::Role;
 use rust_dos_almanac::server::{self, config::Config, service::users};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use std::sync::Mutex;
+use tokio::sync::RwLock;
 use tower::ServiceExt;
 
-/// Held while a test builds its router. Building one renders the app to list
-/// its routes, with resource loading switched off by a flag that is one for
-/// the whole process: a test that finishes first switches it back on while
-/// another is still rendering, whose resources then load outside a request
-/// and panic for want of the `AppState` context.
-static ROUTE_LIST: Mutex<()> = Mutex::new(());
+/// Held for writing while a test builds its router, and for reading while one
+/// is asked. Building one renders the app to list its routes, with resource
+/// loading switched off by a flag that is one for the whole process. A page
+/// that another test renders then waits forever for resources that never
+/// load, and a second router's build would switch the flag back on too early.
+static ROUTE_LIST: RwLock<()> = RwLock::const_new(());
 
 struct Client {
     app: Router,
@@ -29,7 +29,7 @@ impl Client {
         let leptos = LeptosOptions::builder().output_name("rust-dos-almanac").build();
         let state = server::build_state(&Config::for_tests(), leptos).await.unwrap();
         let app = {
-            let _one_at_a_time = ROUTE_LIST.lock().unwrap_or_else(|e| e.into_inner());
+            let _one_at_a_time = ROUTE_LIST.write().await;
             server::router(state.clone())
         };
         (Client { app }, state)
@@ -67,6 +67,7 @@ impl Client {
         let mut req = req.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string()))).unwrap();
         let addr: SocketAddr = format!("{peer}:443").parse().unwrap();
         req.extensions_mut().insert(ConnectInfo(addr));
+        let _no_route_list = ROUTE_LIST.read().await;
         let res = self.app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -963,10 +964,10 @@ async fn reports_hold_the_speeds_a_game_was_played_at() {
     let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
     let token = login["token"].as_str().unwrap().to_string();
     let uri = format!("/api/v1/reports/{}", last["id"]);
-    let (s, _) = c.call(Method::POST, &format!("{uri}/bless"), None, "198.51.100.9", Some(&token)).await;
+    let (s, _) = c.call(Method::POST, &format!("{uri}/bless"), None, Some(token.as_str()), "198.51.100.9", None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(config().await["speed_range"], range(30_000, 30_000));
-    let patch = async |body: Value| c.call(Method::PATCH, &uri, Some(body), "198.51.100.9", Some(&token)).await;
+    let patch = async |body: Value| c.call(Method::PATCH, &uri, Some(body), Some(token.as_str()), "198.51.100.9", None).await;
     let (_, r) = patch(json!({"rating": "green"})).await;
     assert_eq!(r["speed_range"], range(30_000, 30_000));
     let (_, r) = patch(json!({"speed_range": range(5000, 6000)})).await;
@@ -1045,6 +1046,57 @@ async fn reports_hold_the_player_s_gamepad_mapping() {
     assert_eq!(config().await["gamepad"], json!(["b=space Shoot the gun"]), "the blessed report has none");
 }
 
+/// Staff edit a blessed report in a form that names its version too: it stays
+/// blessed, and its new mapping is the game's, unless the version changes.
+#[tokio::test]
+async fn a_blessed_report_s_mapping_can_be_edited() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let staff = |method: Method, uri: String, body: Option<Value>| {
+        let (c, token) = (&c, &token);
+        async move { c.call(method, &uri, body, Some(token), "198.51.100.9", None).await }
+    };
+    let (_, game) = c.post("/api/v1/games", json!({"name": "Doom", "version": {"label": "1.0"}}), "203.0.113.1").await;
+    let version = &game["versions"][0]["id"];
+    let report = json!({"game": "doom", "version_id": version, "rating": "green", "gamepad": ["b=space"]});
+    let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let uri = format!("/api/v1/reports/{}", r["id"]);
+    let (s, _) = staff(Method::POST, format!("{uri}/bless"), None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    let edit = json!({"version_id": version, "gamepad": ["b=ctrl Fire"]});
+    let (s, r) = staff(Method::PATCH, uri.clone(), Some(edit)).await;
+    assert_eq!((s, &r["blessed"]), (StatusCode::OK, &json!(true)), "{r}");
+    let (_, config) = c.get("/api/v1/games/doom/config").await;
+    assert_eq!(config["gamepad"], json!(["b=leftctrl Fire"]));
+
+    let (_, other) = c.post("/api/v1/games/doom/versions", json!({"label": "1.9"}), "203.0.113.1").await;
+    let (s, r) = staff(Method::PATCH, uri, Some(json!({"version_id": other["id"]}))).await;
+    assert_eq!((s, &r["blessed"]), (StatusCode::OK, &json!(false)), "{r}");
+}
+
+/// Staff's edits of an old report don't make its mapping the newest one.
+#[tokio::test]
+async fn an_edit_doesn_t_change_which_mapping_wins_a_tie() {
+    use sea_orm::ConnectionTrait;
+    let (c, state) = Client::new().await;
+    c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    let mut ids = Vec::new();
+    for key in ["space", "enter"] {
+        let report = json!({"game": "doom", "rating": "green", "gamepad": [format!("b={key}")]});
+        let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        ids.push(r["id"].clone());
+    }
+    // As an edit an hour later leaves it.
+    let edited = format!("UPDATE reports SET updated_at = updated_at + 3600 WHERE id = {}", ids[0]);
+    state.db.execute_unprepared(&edited).await.unwrap();
+    assert_eq!(c.get("/api/v1/games/doom/config").await.1["gamepad"], json!(["b=enter"]));
+}
+
 /// A report that replaces the one its key sent takes its mapping, or none.
 #[tokio::test]
 async fn a_replaced_report_s_mapping_goes_with_it() {
@@ -1072,6 +1124,42 @@ async fn markup_in_a_mapping_s_words_is_shown_as_text() {
     assert_eq!(s, StatusCode::OK);
     assert!(page.contains("&lt;script&gt;alert(1)"), "the mapping is on the page");
     assert!(!page.contains("<script>alert(1)"), "as text only");
+}
+
+/// Saved text is text wherever a page shows it, in the fields of the forms
+/// that correct it too: a version's files and launch notes, a report's
+/// notes, gamepad mapping and staff's words on it, and the game's name.
+#[tokio::test]
+async fn saved_text_stays_text_on_every_page() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap();
+    let words = |n: u8| format!("</textarea></title><b>saved {n}</b>");
+    let shown = |n: u8| format!("&lt;/textarea&gt;&lt;/title&gt;&lt;b&gt;saved {n}");
+    let version = json!({"label": "1.0", "files": [{"name": "<b>saved 1", "crc32": "1a2b3c4d"}], "launch": {"kind": "custom", "notes": words(2)}});
+    let (s, game) = c.post("/api/v1/games", json!({"name": format!("Doom {}", words(3)), "version": version}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let slug = game["slug"].as_str().unwrap();
+    let report = json!({"game": slug, "rating": "green", "notes": words(4), "gamepad": [format!("b=space {}", words(6))]});
+    let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let edit = Some(json!({"description": words(5)}));
+    let (s, r) = c.call(Method::PATCH, &format!("/api/v1/reports/{}", r["id"]), edit, Some(token), "198.51.100.9", None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+
+    let game_page = format!("/games/{slug}?v={}", game["versions"][0]["id"]);
+    let edit_page = format!("/reports/{}/edit?game={slug}", r["id"]);
+    for (uri, written) in [(game_page, vec![1, 2, 3]), (format!("/games/{slug}"), vec![3, 4, 5, 6]), (edit_page, vec![4, 5, 6])] {
+        let (s, page) = c.call(Method::GET, &uri, None, Some(token), "198.51.100.9", None).await;
+        let page = page.as_str().unwrap();
+        assert_eq!(s, StatusCode::OK, "{uri}");
+        for n in written {
+            let shown = if n == 1 { "&lt;b&gt;saved 1 1a2b3c4d".to_string() } else { shown(n) };
+            assert!(page.contains(&shown), "{n} is on {uri}");
+        }
+        assert!(!page.contains("<b>saved"), "as text only on {uri}");
+    }
 }
 
 #[tokio::test]
@@ -1198,9 +1286,9 @@ async fn released_rust_dos_versions_get_the_default_hardware_named() {
     assert_eq!(ini(old, "implied").await, "[emulator]\nmachine=svga\ncpu=486\nmemsize=64\nbuiltin_windows=true\n");
 
     // The website shows what was chosen.
-    let page = c.app.clone().oneshot(Request::builder().uri("/games/fast").header("user-agent", "rust-dos/1.11.0").body(Body::empty()).unwrap());
-    let page = page.await.unwrap().into_body().collect().await.unwrap().to_bytes();
-    let page = String::from_utf8_lossy(&page);
+    let agent = Some("rust-dos/1.11.0");
+    let (_, page) = c.call_as(agent, Method::GET, "/games/fast", None, None, "203.0.113.3", None).await;
+    let page = page.as_str().unwrap();
     assert!(page.contains("pentium_ii") && !page.contains("memsize=64"), "{page}");
 
     // Nobody says what these ran with.

@@ -3,10 +3,10 @@
 //! emulated machine's keyboard, mouse and joystick, by the names of
 //! Rust-DOS's `src/padmap.rs` and `src/keyboard.rs`. Rust-DOS checks a
 //! mapping by the same limits before it plays with it
-//! (`padmap::shared_lines`), so a name added there is added here first.
+//! (`padmap::check_shared`), so a name added there is added here first.
 
-/// The longest mapping, in characters with its line breaks, checked before
-/// anything of it is read.
+/// The longest mapping, in characters with its line breaks: as it comes,
+/// checked before anything of it is read, and as it is kept.
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_LINES: usize = 48;
 pub const MAX_LINE: usize = 160;
@@ -47,7 +47,7 @@ const INPUTS: [&str; 24] = [
 const MOUSE_WHEEL: [&str; 2] = ["mousewheelup", "mousewheeldown"];
 const SPEEDS: [&str; 3] = ["padmousespeed", "mousespeed", "mousexfactor"];
 
-const OTHER_ACTIONS: [&str; 26] = [
+const OTHER_ACTIONS: [&str; 22] = [
     "wheel",
     "mouse_move_up",
     "mouse_move_down",
@@ -70,10 +70,6 @@ const OTHER_ACTIONS: [&str; 26] = [
     "joy_2_down",
     "joy_2_left",
     "joy_2_right",
-    "joy_hat_up",
-    "joy_hat_down",
-    "joy_hat_left",
-    "joy_hat_right",
 ];
 
 /// The PC's keys, each by the name Rust-DOS's editor writes.
@@ -84,8 +80,9 @@ const KEYS: &str = "a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 
     kpminus kpmultiply kpdivide kpenter leftshift rightshift leftctrl rightctrl leftalt rightalt \
     capslock numlock scrolllock printscreen extra_lt_gt";
 
-/// Rust-DOS's other names of keys, and the names above.
-const ALIASES: [(&str, &str); 12] = [
+/// Rust-DOS's other names of keys and actions, and the names above. The
+/// joystick's hat and second stick are the same two axes there.
+const ALIASES: [(&str, &str); 16] = [
     ("return", "enter"),
     ("esc", "escape"),
     ("lshift", "leftshift"),
@@ -98,6 +95,10 @@ const ALIASES: [(&str, &str); 12] = [
     ("lalt", "leftalt"),
     ("ralt", "rightalt"),
     ("grave", "backquote"),
+    ("joy_hat_up", "joy_2_up"),
+    ("joy_hat_down", "joy_2_down"),
+    ("joy_hat_left", "joy_2_left"),
+    ("joy_hat_right", "joy_2_right"),
 ];
 
 /// An action by the name it is kept with.
@@ -148,14 +149,20 @@ fn place(key: &str) -> Option<(usize, String)> {
     all.chain(rest).find(|(_, name)| **name == key).map(|(at, name)| (at, name.to_string()))
 }
 
-/// A mapping's lines as they are kept: in one order, the keys by one name
-/// each. Empty for none. An error says which line can't be taken, and why:
-/// a mapping is taken whole or not at all.
-pub fn normalize(lines: &[String]) -> Result<Vec<String>, String> {
+/// An error if `lines` are longer than `MAX_TEXT`.
+fn fits(lines: &[String]) -> Result<(), String> {
     let length: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
     if length > MAX_TEXT {
         return Err(format!("the gamepad mapping is longer than {MAX_TEXT} characters"));
     }
+    Ok(())
+}
+
+/// A mapping's lines as they are kept: in one order, the keys by one name
+/// each. Empty for none. An error says which line can't be taken, and why:
+/// a mapping is taken whole or not at all.
+pub fn normalize(lines: &[String]) -> Result<Vec<String>, String> {
+    fits(lines)?;
     let mut out: Vec<(usize, String)> = Vec::new();
     let mut presses = false;
     for (n, line) in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).enumerate() {
@@ -198,7 +205,11 @@ pub fn normalize(lines: &[String]) -> Result<Vec<String>, String> {
         return Err("the gamepad mapping gives no button anything to press".to_string());
     }
     out.sort();
-    Ok(out.into_iter().map(|(_, line)| line).collect())
+    let out: Vec<String> = out.into_iter().map(|(_, line)| line).collect();
+    // The names it is kept with can be longer (`alt`, `leftalt`), and what
+    // is kept has to pass again: in Rust-DOS, and when staff edit it.
+    fits(&out)?;
+    Ok(out)
 }
 
 /// What `lines`, as `normalize` gives them, press, without the words that
@@ -207,9 +218,10 @@ pub fn presses(lines: &[String]) -> Vec<&str> {
     lines.iter().map(|l| l.split_once(' ').map_or(l.as_str(), |(actions, _)| actions)).collect()
 }
 
-/// The lines of a text field.
+/// The lines of a text field. No more are copied than show `normalize` that
+/// there are too many.
 pub fn lines(text: &str) -> Vec<String> {
-    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).take(MAX_LINES + 1).map(str::to_string).collect()
 }
 
 #[cfg(test)]
@@ -228,6 +240,8 @@ mod tests {
         assert_eq!(presses(&kept)[3..5], ["start=escape", "wheel_2=2"]);
         assert_eq!(norm("\n \n").unwrap(), Vec::<String>::new());
         assert_eq!(norm("a=space Прыжок").unwrap(), ["a=space Прыжок"]);
+        // Two names of one action don't make two mappings.
+        assert_eq!(norm("a=joy_hat_up Look").unwrap(), ["a=joy_2_up Look"]);
     }
 
     #[test]
@@ -262,6 +276,18 @@ mod tests {
         let error = normalize(&vec!["nonsense".repeat(10); 60]).unwrap_err();
         assert!(error.contains(&MAX_TEXT.to_string()), "before any line is read: {error}");
         assert!(normalize(&vec!["x=a".to_string(); MAX_LINES + 1]).is_err());
+        assert_eq!(lines(&"x=a\n".repeat(100_000)).len(), MAX_LINES + 1);
+        // Short enough as it comes, and too long with its keys' full names.
+        let wheel = (1..=MAX_WHEEL).map(|n| format!("wheel_{n}"));
+        let short: Vec<String> = INPUTS
+            .iter()
+            .chain(&MOUSE_WHEEL)
+            .map(|key| key.to_string())
+            .chain(wheel)
+            .map(|key| format!("{key}=alt+alt+mouse_middle_click+mouse_middle_click {}", "w".repeat(MAX_WORDS)))
+            .collect();
+        assert!(short.iter().map(|l| l.len() + 1).sum::<usize>() <= MAX_TEXT);
+        assert!(normalize(&short).unwrap_err().contains(&MAX_TEXT.to_string()));
         // Every input, the whole wheel and the rest fit.
         let all: Vec<String> = INPUTS
             .iter()

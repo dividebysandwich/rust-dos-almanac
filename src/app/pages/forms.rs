@@ -1,5 +1,5 @@
 use super::game::Field;
-use crate::app::components::{ActionError, Dialog, KeyField, PasteConfig, PlatformSelect, Window};
+use crate::app::components::{ActionError, Dialog, KeyField, PasteConfig, PlatformSelect, Window, server_escaped};
 use crate::app::fns::{AddVersion, CreateGame, GameCreated};
 use leptos::prelude::*;
 use leptos_meta::Title;
@@ -14,7 +14,7 @@ pub fn FilesField(#[prop(optional, into)] value: String) -> impl IntoView {
             <label for="f-files">"Files"</label>
             <textarea id="f-files" name="files" class="input" rows="6" spellcheck="false" placeholder="KEEN4E.EXE 263046 1a2b3c4d
 MOTORACE.EXE 1404928 9f3e0c21">
-                {value}
+                {server_escaped(value)}
             </textarea>
             <p class="hint">"One file per line: NAME [SIZE] [CRC32] [MD5] [SHA1]. Hashes are recognised by length; write size= before an 8-digit size."</p>
         </div>

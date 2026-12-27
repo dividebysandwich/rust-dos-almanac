@@ -117,8 +117,9 @@ stops with an error if the database lacks an earlier migration.
   a PC's keyboard that say what they do. A mapping has at most 48 lines of
   160 characters and 4096 characters in all. One wrong line refuses the
   report (422). Reports return the lines in one order, with one name for
-  each key, and a report that a key replaces takes the new mapping or none.
-  Staff replace it with `PATCH /reports/{id}` and `gamepad` (`[]` clears it).
+  each key and action, and a report that a key replaces takes the new
+  mapping or none. Staff replace it with `PATCH /reports/{id}` and
+  `gamepad` (`[]` clears it).
 - `speed_range`: `{"minimum": 10000, "ideal": 60000}`, the lowest speed at
   which the game was worth playing and the one at which it ran as it should,
   for a player who played it at both. Both are whole numbers from 100 to
@@ -128,13 +129,15 @@ stops with an error if the database lacks an earlier migration.
   clears it).
 
 `GET /games/{slug}/config` answers with one mapping as `gamepad`, the same
-kind of list, for all versions of the game: a blessed report's, else the one
-of the green reports that presses the same in most of them, with the words
-of the newest. Of those that tie, the newest wins. Lines of two reports are
-never mixed. Without a mapping it is `null`. It isn't in the `ini`, which is
-for `rust-dos.conf`: a mapping goes in a game's profile. Rust-DOS checks it
-again, asks the player, and never puts it over a `[gamepad]` section of the
-player's own.
+kind of list, from the reports for all versions of the game: a blessed
+report's, else the one of the green reports that presses the same in most of
+them, with the words of the newest. Of several blessed ones, the one for the
+version asked about goes first, then the one for the whole game, then the
+newest blessing's. Of green ones that tie, the newest wins. Lines of two
+reports are never mixed. Without a mapping it is `null`. It isn't in the
+`ini`, which is for `rust-dos.conf`: a mapping goes in a game's profile.
+Rust-DOS checks it again, asks the player, and never puts it over a
+`[gamepad]` section of the player's own.
 
 Its `speed_range` is the blessed report's, else the median minimum and the
 median ideal of the green reports' ranges: of the version's, if it has three
@@ -159,7 +162,9 @@ game's slug as `game`, to report on it or add a version to it instead.
 
 The report and new game forms take a game profile, chosen as a file or
 pasted, and fill themselves in from it, in the browser
-(`model::parse_config`). A line with `default` fills in nothing. The file
+(`model::parse_config`). A line with `default` fills in nothing, and nor
+does the gamepad mapping of a profile that came with a game or in a package
+(`source` or `checked` in `[game]`): it may not be the player's. The file
 itself is never sent.
 
 Report settings are `{"emulator": {"cpu": "486", "memsize": "16"}, "sound": {"sbtype": "sb16"}}`.

@@ -50,7 +50,7 @@ pub enum Command {
         /// Take the migration to chosen settings back: the stored reports get
         /// the values it took out, and an earlier almanac can use the
         /// database again. Takes the later migrations back first, which
-        /// deletes the reports' gamepad mappings and speed ranges, and all pictures, for good.
+        /// deletes the reports' gamepad mappings, speed ranges and touch settings, and all pictures, for good.
         #[arg(long, conflicts_with = "dry_run")]
         undo: bool,
     },

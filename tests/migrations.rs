@@ -186,28 +186,29 @@ async fn undo_goes_back_past_later_migrations() {
         let rows = db.query_all_raw(Statement::from_string(db.get_database_backend(), sql)).await.unwrap();
         rows.iter().map(|r| r.try_get::<String>("", "name").unwrap()).collect::<Vec<_>>()
     };
-    let has = |columns: &[String]| ["chosen_only", "gamepad", "speed_range"].map(|c| columns.iter().any(|x| x == c));
-    assert_eq!(has(&columns().await), [true; 3]);
+    let has = |columns: &[String]| ["chosen_only", "gamepad", "speed_range", "touch"].map(|c| columns.iter().any(|x| x == c));
+    assert_eq!(has(&columns().await), [true; 4]);
     let done = dry_run::undo_chosen_settings(&db).await.unwrap();
     assert!(done.contains("m20261227_000009_report_gamepad") && done.contains("m20261227_000010_report_speed_range"), "{done}");
-    assert_eq!(has(&columns().await), [false; 3]);
+    assert_eq!(has(&columns().await), [false; 4]);
     assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("nothing was changed"));
     Migrator::up(&db, None).await.unwrap();
-    assert_eq!(has(&columns().await), [true; 3]);
+    assert_eq!(has(&columns().await), [true; 4]);
 }
 
-/// The ones for gamepad mappings and speed ranges go on after a stop before
+/// The ones for the reports' own fields go on after a stop before
 /// they were recorded, both ways: else the almanac wouldn't start, or `--undo` would
 /// stop before it reached the migration it is for.
 #[tokio::test]
 async fn the_report_field_migrations_go_on_after_a_stop() {
     let db = db::connect("sqlite::memory:").await.unwrap();
     Migrator::up(&db, None).await.unwrap();
-    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version LIKE '%_000009_%' OR version LIKE '%_000010_%'").await.unwrap();
+    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version LIKE '%_000009_%' OR version LIKE '%_000010_%' OR version LIKE '%_000013_%'").await.unwrap();
     Migrator::up(&db, None).await.unwrap();
 
     db.execute_unprepared("ALTER TABLE reports DROP COLUMN gamepad").await.unwrap();
     db.execute_unprepared("ALTER TABLE reports DROP COLUMN speed_range").await.unwrap();
+    db.execute_unprepared("ALTER TABLE reports DROP COLUMN touch").await.unwrap();
     dry_run::undo_chosen_settings(&db).await.unwrap();
     assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("nothing was changed"));
 }

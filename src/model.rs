@@ -1,6 +1,7 @@
 //! Data shared by the API, the server functions and the browser.
 
 use crate::speed_range::SpeedRange;
+use crate::touch::Touch;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -599,6 +600,9 @@ pub struct ReportInfo {
     /// it should at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_range: Option<SpeedRange>,
+    /// How the player plays the game with a finger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch: Option<Touch>,
 }
 
 /// What `POST /reports` answers: the report, and whether it replaced the
@@ -684,6 +688,10 @@ pub struct Recommendation {
     /// has another speed than `auto`. Older ones don't read it.
     #[serde(default)]
     pub speed_range: Option<SpeedRange>,
+    /// How to play the game with a finger, for all versions, where the
+    /// device has a touchscreen. None without one.
+    #[serde(default)]
+    pub touch: Option<Touch>,
     /// Defaults of the `[emulator]` settings `machine`, `cpu` and `memsize`
     /// that `settings` leaves out and a report had at the default, for the
     /// clients of `settings_schema::wants_hardware`.
@@ -793,6 +801,9 @@ pub struct NewReport {
     /// or nothing of it.
     #[serde(default)]
     pub speed_range: Option<SpeedRange>,
+    /// How the player plays the game with a finger, if they chose that.
+    #[serde(default)]
+    pub touch: Option<Touch>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -849,6 +860,9 @@ pub struct ReportPatch {
     /// Replaces the speed range; `null` clears it.
     #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     pub speed_range: Option<Option<SpeedRange>>,
+    /// Replaces how it is played with a finger; `null` clears it.
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub touch: Option<Option<Touch>>,
 }
 
 /// A field that is there, `null` too: a missing one is the default.
@@ -958,6 +972,8 @@ pub struct PastedConfig {
     pub gamepad: Vec<String>,
     /// The speeds of `cycles=auto 10000-60000`, where `settings` has `auto`.
     pub speed_range: Option<SpeedRange>,
+    /// What `[touch]` says.
+    pub touch: Option<Touch>,
     /// Settings of the machine's sections that the almanac doesn't take
     /// (host matters such as `scale`), as `section.key`.
     pub ignored: Vec<String>,
@@ -992,6 +1008,7 @@ pub fn parse_config(text: &str) -> PastedConfig {
     let mut drives_pregap: Vec<(String, String)> = Vec::new();
     // Rust-DOS made the profile from a package or another configuration.
     let mut came_with_game = false;
+    let mut touch = String::new();
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -1026,6 +1043,10 @@ pub fn parse_config(text: &str) -> PastedConfig {
             let same = |l: &String| l.split_once('=').is_some_and(|(k, _)| k == key);
             out.gamepad.retain(|l| !same(l));
             out.gamepad.push(format!("{key}={value}"));
+            continue;
+        }
+        if section == "touch" {
+            touch.push_str(&format!("{key}={value}\n"));
             continue;
         }
         if section == "drives" {
@@ -1142,6 +1163,12 @@ pub fn parse_config(text: &str) -> PastedConfig {
     if came_with_game && !out.gamepad.is_empty() {
         out.gamepad.clear();
         let why = "the gamepad mapping, as the profile came with its game (if you made the mapping, copy its lines into the report)";
+        out.problems.push(why.into());
+    }
+    // Nor are a package's touch settings.
+    out.touch = Touch::parse(&touch).checked();
+    if came_with_game && out.touch.take().is_some() {
+        let why = "the touch settings, as the profile came with its game (if they are yours, choose them in the report)";
         out.problems.push(why.into());
     }
     match crate::gamepad::normalize(&out.gamepad) {
@@ -1551,6 +1578,18 @@ KEEN4E
             assert_eq!((p.gamepad.len(), p.problems.len(), p.settings.len()), (0, 1, 1), "{mark}");
         }
         assert!(parse_config("[game]\nsource=brought\n").problems.is_empty(), "nothing is left out");
+    }
+
+    #[test]
+    fn a_pasted_profile_gives_its_touch_settings() {
+        let of = |text: &str| parse_config(text).touch;
+        let both = Some(Touch::new("on", "right"));
+        assert_eq!(of("[touch]\ndirect_touch=on\ntouch_hold=right\ntouch_new=2\n"), both);
+        // An input's last line counts, and an unknown value none.
+        assert_eq!(of("[touch]\ndirect_touch=off\ndirect_touch=on\ntouch_hold=right\n"), both);
+        assert_eq!(of("[touch]\ndirect_touch=maybe\n"), None);
+        let p = parse_config("[game]\nsource=brought\n[touch]\ndirect_touch=on\n");
+        assert_eq!((p.touch, p.problems.len()), (None, 1), "left out, and said so");
     }
 
     #[test]

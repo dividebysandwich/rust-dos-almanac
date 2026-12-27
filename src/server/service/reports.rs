@@ -8,6 +8,7 @@ use crate::server::recommend;
 use crate::server::state::AppState;
 use crate::settings_schema;
 use crate::speed_range::SpeedRange;
+use crate::touch::Touch;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
     Set, TransactionTrait,
@@ -63,6 +64,11 @@ fn speed_range(range: Option<SpeedRange>, settings: &Settings) -> Result<Option<
         return Err(Error::invalid("a speed range goes with cycles=auto"));
     }
     Ok(Some(range.checked().map_err(Error::invalid)?.to_string()))
+}
+
+/// A report's touch settings for the column; None for none.
+fn touch(touch: Option<Touch>) -> Option<String> {
+    touch.and_then(Touch::checked).map(|t| t.to_string())
 }
 
 /// A player's notes: plain text, lines kept.
@@ -193,6 +199,7 @@ pub async fn infos(db: &DatabaseConnection, actor: &Actor, reports: Vec<report::
                 chosen_only: r.chosen_only,
                 gamepad: r.gamepad(),
                 speed_range: r.speed_range(),
+                touch: r.touch(),
                 id: r.id.into(),
                 game_id: r.game_id.into(),
                 version_id: r.version_id.map(i64::from),
@@ -268,6 +275,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
     let fixes = game_fixes(&input.game_fixes)?;
     let gamepad = gamepad(&input.gamepad)?;
     let speed_range = speed_range(input.speed_range, &settings)?;
+    let touch = touch(input.touch);
     let before = match &owner_key {
         Some(k) => {
             report::Entity::find()
@@ -300,6 +308,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
             m.chosen_only = Set(chosen_only);
             m.gamepad = Set(gamepad);
             m.speed_range = Set(speed_range);
+            m.touch = Set(touch);
             m.source_hash = Set(actor.source.clone());
             m.updated_at = Set(t);
             set_launch(&mut m, launch.as_ref());
@@ -322,6 +331,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
                 chosen_only: Set(chosen_only),
                 gamepad: Set(gamepad),
                 speed_range: Set(speed_range),
+                touch: Set(touch),
                 user_id: Set(actor.user_id()),
                 source_hash: Set(actor.source.clone()),
                 owner_key: Set(owner_key.clone()),
@@ -385,6 +395,16 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
     if let Some(g) = &patch.gamepad {
         m.gamepad = Set(gamepad(g)?);
         changes.push("gamepad mapping");
+    }
+    if let Some(t) = patch.touch.clone() {
+        let kept = touch(t.clone());
+        // What a player sends is taken as far as it is known. An edit that
+        // would clear the field without saying so is a mistake.
+        if t.is_some() && kept.is_none() {
+            return Err(Error::invalid("touch needs a direct_touch of off, on or hidden (null clears it)"));
+        }
+        m.touch = Set(kept);
+        changes.push("touch settings");
     }
     // The range the report has after the edit, for its `cycles`.
     let mut range_after = r.speed_range();

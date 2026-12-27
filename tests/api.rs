@@ -988,6 +988,63 @@ async fn reports_hold_the_speeds_a_game_was_played_at() {
     assert_eq!(config().await["speed_range"], Value::Null);
 }
 
+/// How players use a touchscreen goes from their reports to the game's
+/// answer, and what a newer Rust-DOS adds costs a report nothing.
+#[tokio::test]
+async fn reports_say_how_a_game_is_played_with_a_finger() {
+    let (c, state) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "Age"}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let config = async || c.get("/api/v1/games/age/config").await.1;
+    assert_eq!(config().await["touch"], Value::Null);
+    let report = |rating: &str, touch: Value| json!({"game": "age", "rating": rating, "touch": touch});
+    let both = json!({"direct_touch": "on", "touch_hold": "right"});
+    let mut last = Value::Null;
+    for (n, (rating, touch, kept)) in [
+        ("green", json!({"direct_touch": "off", "touch_hold": "right"}), json!({"direct_touch": "off"})),
+        ("green", both.clone(), both.clone()),
+        ("green", json!({"direct_touch": "on", "touch_hold": "right", "touch_scroll": "keys"}), both.clone()),
+        ("green", json!({"direct_touch": "later"}), Value::Null),
+        ("green", Value::Null, Value::Null),
+        ("red", json!({"direct_touch": "hidden"}), json!({"direct_touch": "hidden"})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (s, saved) = c.post("/api/v1/reports", report(rating, touch), &format!("203.0.113.{}", 10 + n)).await;
+        assert_eq!((s, &saved["touch"]), (StatusCode::OK, &kept), "{saved}");
+        last = saved;
+    }
+    // A report without the field, as older versions send it.
+    let (s, r) = c.post("/api/v1/reports", json!({"game": "age", "rating": "green"}), "203.0.113.30").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let answer = config().await;
+    assert_eq!(answer["touch"], both);
+    assert!(!answer["ini"].as_str().unwrap().contains("touch"), "{answer}");
+
+    // The blessed report's own first; staff change and clear it, and an
+    // edit without the field keeps it.
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/reports/{}", last["id"]);
+    let (s, _) = c.call(Method::POST, &format!("{uri}/bless"), None, Some(token.as_str()), "198.51.100.9", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(config().await["touch"], json!({"direct_touch": "hidden"}));
+    let patch = async |body: Value| c.call(Method::PATCH, &uri, Some(body), Some(token.as_str()), "198.51.100.9", None).await;
+    let (_, r) = patch(json!({"notes": "with a finger"})).await;
+    assert_eq!(r["touch"], json!({"direct_touch": "hidden"}));
+    // An edit that says nothing the almanac knows is a mistake.
+    for touch in [json!({"touch_hold": "left"}), json!({"direct_touch": "onn"}), json!("on")] {
+        let (s, r) = patch(json!({"touch": touch})).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    }
+    assert_eq!(config().await["touch"], json!({"direct_touch": "hidden"}));
+    let (s, r) = patch(json!({"touch": null})).await;
+    assert_eq!((s, &r["touch"]), (StatusCode::OK, &Value::Null), "{r}");
+    assert_eq!(config().await["touch"], both, "the blessed report says nothing");
+}
+
 /// A gamepad mapping goes from a report to the game's answer, in one form.
 #[tokio::test]
 async fn reports_hold_the_player_s_gamepad_mapping() {

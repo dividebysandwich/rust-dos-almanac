@@ -447,6 +447,15 @@ fn ConfigWindow(slug: String, config: Result<Recommendation, ServerFnError>) -> 
                         <pre class="code">{format!("[emulator]\ncycles=auto {range}")}</pre>
                     }
                 })}
+            {rec.touch
+                .as_ref()
+                .map(|touch| {
+                    view! {
+                        <h3 class="sub">"Touchscreen"</h3>
+                        <p class="muted small">{format!("{}. Rust-DOS offers it on a device with a touchscreen.", touch.describe())}</p>
+                        <pre class="code">{format!("[touch]\n{touch}")}</pre>
+                    }
+                })}
             {rec.gamepad
                 .clone()
                 .map(|lines| {
@@ -535,6 +544,7 @@ fn ReportCard(slug: String, report: ReportInfo) -> impl IntoView {
                 })}
             <SettingChips settings=report.settings.clone() chosen_only=report.chosen_only />
             <GamepadMapping lines=report.gamepad.clone() />
+            {report.touch.as_ref().map(|t| view! { <p class="muted small">{format!("On a touchscreen: {}", t.describe())}</p> })}
             {report.speed_range.map(|range| view! { <p class="muted small">{format!("Played at {range} cycles")}</p> })}
             {move || {
                 session

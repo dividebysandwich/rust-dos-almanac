@@ -214,6 +214,7 @@ fn ModRow(item: ModReport, hide: ServerAction<SetReportHidden>) -> impl IntoView
             {r.description.clone().map(|d| view! { <p class="description">{d}</p> })}
             <SettingChips settings=r.settings.clone() chosen_only=r.chosen_only />
             <GamepadMapping lines=r.gamepad.clone() />
+            {r.touch.as_ref().map(|t| view! { <p class="muted small">{format!("On a touchscreen: {}", t.describe())}</p> })}
             {r.speed_range.map(|range| view! { <p class="muted small">{format!("Played at {range} cycles")}</p> })}
             {launch}
             <div class="staff-bar">

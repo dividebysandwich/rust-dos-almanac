@@ -37,6 +37,9 @@ pub struct Model {
     /// The speeds the player played the game at, as `SpeedRange` writes
     /// them; None for none.
     pub speed_range: Option<String>,
+    /// How the player plays the game with a finger, as `Touch` writes it;
+    /// None for none.
+    pub touch: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -50,6 +53,11 @@ impl Model {
     /// The lines of its gamepad mapping; none without one.
     pub fn gamepad(&self) -> Vec<String> {
         self.gamepad.as_deref().map(crate::gamepad::lines).unwrap_or_default()
+    }
+
+    /// How it is played with a finger; None where the report doesn't say.
+    pub fn touch(&self) -> Option<crate::touch::Touch> {
+        crate::touch::Touch::parse(self.touch.as_deref()?).checked()
     }
 
     /// The speeds it was played at; None without them.

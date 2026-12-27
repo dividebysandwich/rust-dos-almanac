@@ -21,6 +21,7 @@ use crate::model::{
 };
 use crate::settings_schema;
 use crate::speed_range::{MIN_VERSION_RANGES, SpeedRange};
+use crate::touch::Touch;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use std::collections::{BTreeMap, HashMap};
 
@@ -298,15 +299,9 @@ fn notes_of<'a>(reports: impl IntoIterator<Item = &'a report::Model>) -> Vec<Rep
     out
 }
 
-/// The game's gamepad mapping, one for all its versions, from the visible
-/// `reports`: a blessed one's, the one blessed for `version_id` or for the
-/// game first, then the newest blessing's. Without any, of the green
-/// reports' mappings the one that presses the same in most, as its newest
-/// report has it, and the newest of those that tie: by when they were first
-/// sent, as for the settings, since staff's edits change `updated_at`.
-/// Lines of two reports are never mixed: each says what a whole gamepad
-/// does.
-fn gamepad_for(reports: &[report::Model], blessings: &[blessing::Model], version_id: Option<i32>) -> Option<Vec<String>> {
+/// The blessings in the order in which one for all versions is taken from
+/// them: the one for `version_id`, the one for the game, then the newest.
+fn blessed_first(blessings: &[blessing::Model], version_id: Option<i32>) -> Vec<&blessing::Model> {
     let mut blessed: Vec<&blessing::Model> = blessings.iter().collect();
     blessed.sort_by_key(|b| {
         let place = match b.version_key {
@@ -316,6 +311,32 @@ fn gamepad_for(reports: &[report::Model], blessings: &[blessing::Model], version
         };
         (place, std::cmp::Reverse(b.blessed_at))
     });
+    blessed
+}
+
+/// How to play the game with a finger, for all its versions, from the
+/// visible `reports`: a blessed one's (`blessed_first`), or else what most
+/// of the green ones say (`Touch::most`).
+fn touch_for(reports: &[report::Model], blessings: &[blessing::Model], version_id: Option<i32>) -> Option<Touch> {
+    let of = |b: &blessing::Model| reports.iter().find(|r| r.id == b.report_id)?.touch();
+    if let Some(touch) = blessed_first(blessings, version_id).into_iter().find_map(of) {
+        return Some(touch);
+    }
+    let mut green: Vec<&report::Model> = reports.iter().filter(|r| r.rating == Rating::Green.as_str()).collect();
+    green.sort_by_key(|r| std::cmp::Reverse((r.created_at, r.id)));
+    Touch::most(&green.into_iter().filter_map(report::Model::touch).collect::<Vec<_>>())
+}
+
+/// The game's gamepad mapping, one for all its versions, from the visible
+/// `reports`: a blessed one's, the one blessed for `version_id` or for the
+/// game first, then the newest blessing's. Without any, of the green
+/// reports' mappings the one that presses the same in most, as its newest
+/// report has it, and the newest of those that tie: by when they were first
+/// sent, as for the settings, since staff's edits change `updated_at`.
+/// Lines of two reports are never mixed: each says what a whole gamepad
+/// does.
+fn gamepad_for(reports: &[report::Model], blessings: &[blessing::Model], version_id: Option<i32>) -> Option<Vec<String>> {
+    let blessed = blessed_first(blessings, version_id);
     let of = |b: &blessing::Model| reports.iter().find(|r| r.id == b.report_id && r.gamepad.is_some());
     if let Some(r) = blessed.into_iter().find_map(of) {
         return Some(r.gamepad());
@@ -379,6 +400,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
     let blessings = blessing::Entity::find().filter(blessing::Column::GameId.eq(game.id)).all(db).await?;
     let gamepad = gamepad_for(&reports, &blessings, version_id);
     let speed_range = speed_range_for(&reports, &blessings, version_id);
+    let touch = touch_for(&reports, &blessings, version_id);
     let mut keys = vec![0];
     if let Some(v) = version_id {
         keys.insert(0, v);
@@ -412,6 +434,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
             launch,
             launch_version_id,
             gamepad,
+            touch,
         });
     }
 
@@ -440,6 +463,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         launch,
         launch_version_id,
         gamepad,
+        touch,
     })
 }
 

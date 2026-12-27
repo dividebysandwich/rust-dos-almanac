@@ -7,6 +7,7 @@ pub mod gamepad;
 pub mod model;
 pub mod settings_schema;
 pub mod speed_range;
+pub mod touch;
 #[cfg(feature = "ssr")]
 pub mod server;
 

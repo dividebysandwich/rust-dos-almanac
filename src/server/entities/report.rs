@@ -31,6 +31,9 @@ pub struct Model {
     /// Its settings are those somebody chose; what it leaves out was at
     /// Rust-DOS's default.
     pub chosen_only: bool,
+    /// The player's gamepad mapping, its lines as `gamepad::normalize`
+    /// gives them; None for none.
+    pub gamepad: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -41,6 +44,11 @@ pub enum Relation {}
 impl ActiveModelBehavior for ActiveModel {}
 
 impl Model {
+    /// The lines of its gamepad mapping; none without one.
+    pub fn gamepad(&self) -> Vec<String> {
+        self.gamepad.as_deref().map(crate::gamepad::lines).unwrap_or_default()
+    }
+
     /// The launch it keeps; None when no field is set.
     pub fn launch(&self) -> Option<crate::model::LaunchInfo> {
         let l = crate::model::LaunchInfo {

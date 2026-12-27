@@ -48,6 +48,12 @@ fn fix_names(column: Option<&str>) -> Vec<String> {
     column.map(|c| c.split(',').map(str::to_string).collect()).unwrap_or_default()
 }
 
+/// A gamepad mapping's lines for the column; None for none.
+fn gamepad(lines: &[String]) -> Result<Option<String>> {
+    let lines = crate::gamepad::normalize(lines).map_err(Error::invalid)?;
+    Ok((!lines.is_empty()).then(|| lines.join("\n")))
+}
+
 /// A player's notes: plain text, lines kept.
 fn notes(n: Option<&str>) -> Result<Option<String>> {
     let Some(n) = n.map(str::trim).filter(|n| !n.is_empty()) else { return Ok(None) };
@@ -174,6 +180,7 @@ pub async fn infos(db: &DatabaseConnection, actor: &Actor, reports: Vec<report::
                 launch: if actor.is_staff() { r.launch() } else { None },
                 game_fixes: fix_names(r.game_fixes.as_deref()),
                 chosen_only: r.chosen_only,
+                gamepad: r.gamepad(),
                 id: r.id.into(),
                 game_id: r.game_id.into(),
                 version_id: r.version_id.map(i64::from),
@@ -247,6 +254,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
     let publisher = games::opt_text("publisher", input.publisher.as_deref(), 200)?;
     let launch = report_launch(input.launch.as_ref())?;
     let fixes = game_fixes(&input.game_fixes)?;
+    let gamepad = gamepad(&input.gamepad)?;
     let before = match &owner_key {
         Some(k) => {
             report::Entity::find()
@@ -277,6 +285,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
             m.rust_dos_version = Set(rdv);
             m.game_fixes = Set(fixes);
             m.chosen_only = Set(chosen_only);
+            m.gamepad = Set(gamepad);
             m.source_hash = Set(actor.source.clone());
             m.updated_at = Set(t);
             set_launch(&mut m, launch.as_ref());
@@ -297,6 +306,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
                 rust_dos_version: Set(rdv),
                 game_fixes: Set(fixes),
                 chosen_only: Set(chosen_only),
+                gamepad: Set(gamepad),
                 user_id: Set(actor.user_id()),
                 source_hash: Set(actor.source.clone()),
                 owner_key: Set(owner_key.clone()),
@@ -356,6 +366,10 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
     if let Some(f) = &patch.game_fixes {
         m.game_fixes = Set(game_fixes(f)?);
         changes.push("game fixes");
+    }
+    if let Some(g) = &patch.gamepad {
+        m.gamepad = Set(gamepad(g)?);
+        changes.push("gamepad mapping");
     }
     if let Some(h) = patch.hidden {
         m.hidden = Set(h);

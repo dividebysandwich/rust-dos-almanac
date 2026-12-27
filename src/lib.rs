@@ -3,6 +3,7 @@
 //! for the Rust-DOS emulator, as a web UI and a JSON API.
 
 pub mod app;
+pub mod gamepad;
 pub mod model;
 pub mod settings_schema;
 #[cfg(feature = "ssr")]

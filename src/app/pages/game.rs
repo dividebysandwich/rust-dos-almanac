@@ -410,6 +410,15 @@ fn ConfigWindow(slug: String, config: Result<Recommendation, ServerFnError>) -> 
                         </p>
                     }
                 })}
+            {rec.gamepad
+                .clone()
+                .map(|lines| {
+                    view! {
+                        <h3 class="sub">"Gamepad mapping"</h3>
+                        <p class="muted small">"The [gamepad] section of the game's profile. Rust-DOS offers it with the settings."</p>
+                        <pre class="code gamepad">{lines.join("\n")}</pre>
+                    }
+                })}
             {move || {
                 let slug = slug.clone();
                 (blessed && session.is_staff())
@@ -488,6 +497,15 @@ fn ReportCard(slug: String, report: ReportInfo) -> impl IntoView {
                     }
                 })}
             <SettingChips settings=report.settings.clone() chosen_only=report.chosen_only />
+            {(!report.gamepad.is_empty())
+                .then(|| {
+                    view! {
+                        <details class="gamepad">
+                            <summary>"Gamepad mapping"</summary>
+                            <pre class="code">{report.gamepad.join("\n")}</pre>
+                        </details>
+                    }
+                })}
             {move || {
                 session
                     .is_staff()

@@ -174,3 +174,23 @@ async fn the_dry_run_needs_the_earlier_migrations() {
     let error = dry_run::chosen_settings(&db).await.unwrap_err().to_string();
     assert!(error.contains("m20261220_000007_windows_setting_names") && !error.contains("000008"), "{error}");
 }
+
+/// Undoing the migration to chosen settings takes back those after it, and
+/// starting the almanac makes all of them again.
+#[tokio::test]
+async fn undo_goes_back_past_later_migrations() {
+    let db = db::connect("sqlite::memory:").await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let columns = async || {
+        let sql = "SELECT name FROM pragma_table_info('reports')";
+        let rows = db.query_all_raw(Statement::from_string(db.get_database_backend(), sql)).await.unwrap();
+        rows.iter().map(|r| r.try_get::<String>("", "name").unwrap()).collect::<Vec<_>>()
+    };
+    let has = |columns: &[String]| ["chosen_only", "gamepad"].map(|c| columns.iter().any(|x| x == c));
+    assert_eq!(has(&columns().await), [true, true]);
+    assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("taken back"));
+    assert_eq!(has(&columns().await), [false, false]);
+    assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("nothing was changed"));
+    Migrator::up(&db, None).await.unwrap();
+    assert_eq!(has(&columns().await), [true, true]);
+}

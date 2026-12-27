@@ -406,11 +406,15 @@ fn fill_form(pasted: &crate::model::PastedConfig) -> (String, bool) {
         filled.push(format!("{settings} setting{}", if settings == 1 { "" } else { "s" }));
     }
     let year = pasted.year.map(|y| y.to_string());
+    let gamepad = pasted.gamepad.join("\n");
+    // As the settings: no mapping of a profile taken before this one stays.
+    set("f-gamepad", "");
     let fields = [
         ("f-name", pasted.name.as_deref(), "the name"),
         ("f-year", year.as_deref(), "the year"),
         ("f-publisher", pasted.publisher.as_deref(), "the publisher"),
         ("f-notes", pasted.notes.as_deref(), "the notes"),
+        ("f-gamepad", Some(gamepad.as_str()).filter(|g| !g.is_empty()), "the gamepad mapping"),
         ("f-key", pasted.key.as_deref(), "the UUID"),
     ];
     for (id, value, what) in fields {

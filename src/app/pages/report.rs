@@ -32,13 +32,14 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
     let description = existing.as_ref().and_then(|r| r.description.clone()).unwrap_or_default();
     let notes = existing.as_ref().and_then(|r| r.notes.clone()).unwrap_or_default();
     let fixes = existing.as_ref().map(|r| r.game_fixes.join(", ")).unwrap_or_default();
+    let gamepad = existing.as_ref().map(|r| r.gamepad.join("\n")).unwrap_or_default();
     // A new report may fill in what the almanac doesn't know of the game.
     let new = existing.is_none();
     let ask_year = new && game.year.is_none();
     let ask_publisher = new && game.publisher.is_none();
 
     view! {
-        {new.then(|| view! { <PasteConfig hint="Use the game's .conf from the games folder beside rust-dos.conf, or rust-dos.conf itself. Only the game's details and the machine's settings are taken; drives, commands and paths stay with you. With a profile's UUID, this report replaces the one the profile sent before." /> })}
+        {new.then(|| view! { <PasteConfig hint="Use the game's .conf from the games folder beside rust-dos.conf, or rust-dos.conf itself. Only the game's details, the machine's settings and the gamepad mapping are taken; drives, commands and paths stay with you. With a profile's UUID, this report replaces the one the profile sent before." /> })}
         <input type="hidden" name="game" value=game.slug.clone() />
         {new.then(|| view! { <input type="hidden" id="f-key" name="key" value="" /> })}
         <fieldset class="stoplight">
@@ -110,6 +111,13 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
                 {notes}
             </textarea>
         </div>
+        <div class="field wide">
+            <label for="f-gamepad">"Gamepad mapping"</label>
+            <textarea id="f-gamepad" name="gamepad" class="input" rows="4" maxlength=crate::gamepad::MAX_TEXT placeholder="x=space Jump">
+                {gamepad}
+            </textarea>
+        </div>
+        <p class="hint">"The lines of the profile's [gamepad] section, if you made one for this game. Other players see them, with your words for what each button does."</p>
         <p class="hint">"Settings you leave at “—” count as not given. Only fill in what you actually used."</p>
         <div class="settings-grid">
             {GROUPS

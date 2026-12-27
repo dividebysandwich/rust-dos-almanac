@@ -1,5 +1,6 @@
 //! `migrate --dry-run`: what the migration to chosen settings would do to
-//! the stored reports, before it runs. `migrate --undo` takes it back.
+//! the stored reports, before it runs. `migrate --undo` takes it back,
+//! with the migrations after it.
 
 use migration::m20261225_000008_chosen_settings::{self as chosen, plan};
 use migration::{MigrationName, Migrator, MigratorTrait};
@@ -59,13 +60,13 @@ pub async fn chosen_settings(db: &DatabaseConnection) -> Result<String, DbErr> {
     Ok(out)
 }
 
-/// Take the migration back, if it is the last one that the database has.
+/// Take the migration back, and those that the database had after it first.
 pub async fn undo_chosen_settings(db: &DatabaseConnection) -> Result<&'static str, DbErr> {
     let this = chosen::Migration.name().to_string();
     let applied = Migrator::get_applied_migrations(db).await?;
-    if applied.last().is_none_or(|m| m.name() != this) {
-        return Ok("The migration to chosen settings isn't the database's last one: nothing was changed.");
-    }
-    Migrator::down(db, Some(1)).await?;
+    let Some(at) = applied.iter().position(|m| m.name() == this) else {
+        return Ok("The database doesn't have the migration to chosen settings: nothing was changed.");
+    };
+    Migrator::down(db, Some((applied.len() - at) as u32)).await?;
     Ok("The migration to chosen settings is taken back. Starting this almanac does it again.")
 }

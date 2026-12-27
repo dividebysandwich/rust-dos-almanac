@@ -528,6 +528,9 @@ pub struct ReportInfo {
     /// know.
     #[serde(default, skip_serializing_if = "is_false")]
     pub chosen_only: bool,
+    /// The player's own gamepad mapping (`gamepad::normalize`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gamepad: Vec<String>,
 }
 
 /// What `POST /reports` answers: the report, and whether it replaced the
@@ -604,6 +607,10 @@ pub struct Recommendation {
     /// The version `launch` came from; None for the one the versions agree on.
     #[serde(default)]
     pub launch_version_id: Option<i64>,
+    /// The game's gamepad mapping, the lines of a profile's `[gamepad]`
+    /// section: one report's, for all versions. None without one.
+    #[serde(default)]
+    pub gamepad: Option<Vec<String>>,
     /// Defaults of the `[emulator]` settings `machine`, `cpu` and `memsize`
     /// that `settings` leaves out and a report had at the default, for the
     /// clients of `settings_schema::wants_hardware`.
@@ -704,6 +711,10 @@ pub struct NewReport {
     /// Rust-DOS's default: the report votes for leaving those out.
     #[serde(default)]
     pub chosen_only: bool,
+    /// The gamepad mapping the player made for the game: the lines of the
+    /// profile's `[gamepad]` section (`gamepad::normalize`).
+    #[serde(default)]
+    pub gamepad: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -754,6 +765,9 @@ pub struct ReportPatch {
     /// (`NewReport::game_fixes`); `[]` clears them.
     #[serde(default)]
     pub game_fixes: Option<Vec<String>>,
+    /// Replaces the gamepad mapping; `[]` clears it.
+    #[serde(default)]
+    pub gamepad: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -854,6 +868,8 @@ pub struct PastedConfig {
     pub key: Option<String>,
     /// (section, key, value), in the schema's order.
     pub settings: Vec<(String, String, String)>,
+    /// `[gamepad]`'s lines (`gamepad::normalize`).
+    pub gamepad: Vec<String>,
     /// Settings of the machine's sections that the almanac doesn't take
     /// (host matters such as `scale`), as `section.key`.
     pub ignored: Vec<String>,
@@ -912,6 +928,13 @@ pub fn parse_config(text: &str) -> PastedConfig {
                 },
                 _ => {}
             }
+            continue;
+        }
+        if section == "gamepad" {
+            // An input's last line counts, as in Rust-DOS.
+            let same = |l: &String| l.split_once('=').is_some_and(|(k, _)| k == key);
+            out.gamepad.retain(|l| !same(l));
+            out.gamepad.push(format!("{key}={value}"));
             continue;
         }
         if section == "drives" {
@@ -1014,6 +1037,13 @@ pub fn parse_config(text: &str) -> PastedConfig {
         out.settings.push(("emulator".into(), "cd_pregap".into(), v.into()));
     }
     out.settings.sort_by_key(|(s, k, _)| crate::settings_schema::order(s, k));
+    match crate::gamepad::normalize(&out.gamepad) {
+        Ok(lines) => out.gamepad = lines,
+        Err(e) => {
+            out.gamepad.clear();
+            out.problems.push(e);
+        }
+    }
     out
 }
 

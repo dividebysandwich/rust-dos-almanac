@@ -10,6 +10,8 @@ rust-dos.com's Turbo Vision desktop, and a JSON API Rust-DOS can query.
 - Each setting is recommended by **mode**, not average. Green reports count 1,
   yellow 0.5 and red 0. Ties go to the newest green report, then to the value
   nearest the median.
+- A report can hold the player's gamepad mapping for the game. A game has one
+  recommended mapping, taken whole from one report.
 - Moderators and admins can edit or hide anything, write experience
   descriptions, and **bless** one report per game + version, which then
   overrides the consensus.
@@ -69,7 +71,7 @@ stops with an error if the database lacks an earlier migration.
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
-| `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10; and `launch`, how Rust-DOS starts the game (below) |
+| `GET /games/{slug}/config?version=&format=json\|ini` | all | Recommended settings; `ini` is a fragment for `rust-dos.conf`. A setting with `"implied": true` comes from the platform, not reports. JSON also has `notes`: the blessed report's notes, or those of the reports the consensus came from (red ones too), newest first, at most 10; `launch`, how Rust-DOS starts the game (below); and `gamepad`, the lines of its gamepad mapping, or `null` |
 | `GET /games/{slug}/reports` | all | |
 | `POST /games`, `POST /games/{slug}/versions`, `POST /reports` | all, rate limited | |
 | `PATCH /games/{slug}`, `PATCH /versions/{id}` | staff, or the adder's `key` | Edit; staff may also `{"hidden": true}` |
@@ -102,6 +104,28 @@ stops with an error if the database lacks an earlier migration.
   page shows them with the report. They are information: a
   recommendation never sets them. Staff replace the list with
   `PATCH /reports/{id}` and `game_fixes` (`[]` clears it).
+- `gamepad`: the lines of the profile's `[gamepad]` section, such as
+  `["x=space Jump", "start=esc Menu", "l=wheel", "wheel_1=1 Fists"]`, for a
+  mapping that the player made for the game. Each input is named once: the
+  gamepad's 24 inputs, `wheel_1` to `wheel_16`, `mousewheelup`,
+  `mousewheeldown`, and the speeds `padmousespeed`, `mousespeed` and
+  `mousexfactor` (10 to 1000 percent). A line has up to four of Rust-DOS's
+  names for the PC's keys and the mouse's and joystick's actions
+  (`src/gamepad.rs`), then up to 40 letters, digits and other characters of
+  a PC's keyboard that say what they do. A mapping has at most 48 lines of
+  160 characters and 4096 characters in all. One wrong line refuses the
+  report (422). Reports return the lines in one order, with one name for
+  each key, and a report that a key replaces takes the new mapping or none.
+  Staff replace it with `PATCH /reports/{id}` and `gamepad` (`[]` clears it).
+
+`GET /games/{slug}/config` answers with one mapping as `gamepad`, the same
+kind of list, for all versions of the game: a blessed report's, else the one
+of the green reports that presses the same in most of them, with the words
+of the newest. Of those that tie, the newest wins. Lines of two reports are
+never mixed. Without a mapping it is `null`. It isn't in the `ini`, which is
+for `rust-dos.conf`: a mapping goes in a game's profile. Rust-DOS checks it
+again, asks the player, and never puts it over a `[gamepad]` section of the
+player's own.
 
 `POST /games` and `POST /games/{slug}/versions` take a `key` too (a
 `version` in `POST /games` takes the game's unless it has its own). With
@@ -143,7 +167,8 @@ their default too. The values taken out stay in the table
 `report_defaults`, also when staff edit the report, but for the settings
 that the edit names. A migration did the same for the reports stored
 before, and undoing it (`migrate --undo`) puts them
-back.
+back. That takes back the migrations after it too, so the reports lose their
+gamepad mappings.
 
 Versions keep how Rust-DOS starts them, for its `[launch]` section: the
 DOS paths of the game's program and of its installer, a kind, and notes.

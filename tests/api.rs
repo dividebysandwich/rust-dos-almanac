@@ -915,6 +915,99 @@ async fn reports_name_their_game_fixes() {
     assert_eq!(r["game_fixes"], json!([]), "cleared");
 }
 
+/// A gamepad mapping goes from a report to the game's answer, in one form.
+#[tokio::test]
+async fn reports_hold_the_player_s_gamepad_mapping() {
+    let (c, state) = Client::new().await;
+    let (s, game) = c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let config = async || c.get("/api/v1/games/doom/config").await.1;
+    let report = |rating: &str, gamepad: Value| json!({"game": "doom", "rating": rating, "gamepad": gamepad});
+    assert_eq!(config().await["gamepad"], Value::Null);
+
+    // What a report of an older Rust-DOS looks like.
+    let (s, r) = c.post("/api/v1/reports", json!({"game": "doom", "rating": "green"}), "203.0.113.2").await;
+    assert_eq!((s, &r["gamepad"]), (StatusCode::OK, &Value::Null), "{r}");
+    assert_eq!(config().await["gamepad"], Value::Null);
+
+    let (s, r) = c.post("/api/v1/reports", report("green", json!(["start = Esc Menu", "b=ctrl  Fire"])), "203.0.113.3").await;
+    let kept = json!(["b=leftctrl Fire", "start=escape Menu"]);
+    assert_eq!((s, &r["gamepad"]), (StatusCode::OK, &kept), "{r}");
+    let answer = config().await;
+    assert_eq!(answer["gamepad"], kept);
+    assert!(!answer["ini"].as_str().unwrap().contains("Fire"), "{answer}");
+
+    // One wrong line refuses the report: a path, a host's hotkey, too much.
+    let long = "b=space ".to_string() + &"w".repeat(5000);
+    for bad in [json!(["b=space", "x=C:\\GAME.EXE"]), json!(["b=screenshot"]), json!(["b=space Fi\nre"]), json!([long])] {
+        let (s, r) = c.post("/api/v1/reports", report("green", bad.clone()), "203.0.113.4").await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad} -> {r}");
+    }
+
+    // The mapping most green reports press the same with wins, whole and
+    // with its newest words; yellow and red ones don't count.
+    for (n, (rating, gamepad)) in [
+        ("green", json!(["b=space Shoot"])),
+        ("green", json!(["b=enter Shoot"])),
+        ("yellow", json!(["b=enter Shoot"])),
+        ("red", json!(["b=enter Shoot"])),
+        ("green", json!(["b=space Shoot the gun"])),
+        ("green", json!(["b=enter+space Shoot"])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (s, r) = c.post("/api/v1/reports", report(rating, gamepad), &format!("203.0.113.{}", 10 + n)).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+    }
+    assert_eq!(config().await["gamepad"], json!(["b=space Shoot the gun"]));
+
+    // A blessed one goes first; staff clear one, and an edit without the
+    // field keeps it.
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/reports/{}", r["id"]);
+    let (s, _) = c.call(Method::POST, &format!("{uri}/bless"), None, Some(&token), "198.51.100.9", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(config().await["gamepad"], kept);
+    let patch = |body: Value| c.call(Method::PATCH, &uri, Some(body), Some(&token), "198.51.100.9", None);
+    let (_, r) = patch(json!({"notes": "Runs well."})).await;
+    assert_eq!(r["gamepad"], kept);
+    let (s, r) = patch(json!({"gamepad": []})).await;
+    assert_eq!((s, &r["gamepad"]), (StatusCode::OK, &Value::Null), "{r}");
+    assert_eq!(config().await["gamepad"], json!(["b=space Shoot the gun"]), "the blessed report has none");
+}
+
+/// A report that replaces the one its key sent takes its mapping, or none.
+#[tokio::test]
+async fn a_replaced_report_s_mapping_goes_with_it() {
+    let (c, _) = Client::new().await;
+    c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    let key = "0f3e5a1c-7b2d-4e8f-9a6b-1c2d3e4f5a6b";
+    for (gamepad, kept) in [(json!(["b=space"]), json!(["b=space"])), (json!([]), Value::Null)] {
+        let body = json!({"game": "doom", "rating": "green", "key": key, "gamepad": gamepad});
+        let (s, r) = c.post("/api/v1/reports", body, "203.0.113.2").await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        assert_eq!(c.get("/api/v1/games/doom/config").await.1["gamepad"], kept);
+    }
+}
+
+/// The words of a mapping are a player's, and stay words on the page.
+#[tokio::test]
+async fn markup_in_a_mapping_s_words_is_shown_as_text() {
+    let (c, _) = Client::new().await;
+    c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
+    let words = "b=space </pre><script>alert(1)</script>";
+    let (s, r) = c.post("/api/v1/reports", json!({"game": "doom", "rating": "green", "gamepad": [words]}), "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let (s, page) = c.get("/games/doom").await;
+    let page = page.as_str().unwrap();
+    assert_eq!(s, StatusCode::OK);
+    assert!(page.contains("&lt;script&gt;alert(1)"), "the mapping is on the page");
+    assert!(!page.contains("<script>alert(1)"), "as text only");
+}
+
 #[tokio::test]
 async fn reports_hold_what_was_chosen_and_vote_for_leaving_the_rest_out() {
     let (c, _) = Client::new().await;

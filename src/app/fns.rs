@@ -285,7 +285,8 @@ pub async fn edit_report(
         game_fixes: Some(parse_list(&game_fixes)),
         gamepad: Some(crate::gamepad::lines(&gamepad)),
         speed_range: Some(SpeedRange::parse(&speed_range).map_err(ServerFnError::new)?),
-        touch: Some(Touch::new(&direct_touch, &touch_hold).checked()),
+        // A long press alone is refused, as in the API; both empty clear it.
+        touch: Some((!direct_touch.is_empty() || !touch_hold.is_empty()).then(|| Touch::new(&direct_touch, &touch_hold))),
     };
     reports::update(&state, &actor, id, patch).await?;
     leptos_axum::redirect(&format!("/games/{game}#report-{id}"));

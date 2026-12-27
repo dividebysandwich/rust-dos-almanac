@@ -11,6 +11,7 @@ pub mod m20261225_000008_chosen_settings;
 mod m20261227_000009_report_gamepad;
 mod m20261227_000010_report_speed_range;
 mod m20261227_000011_game_images;
+mod m20261227_000012_image_files;
 pub mod unchosen;
 
 pub struct Migrator;
@@ -30,6 +31,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000009_report_gamepad::Migration),
             Box::new(m20261227_000010_report_speed_range::Migration),
             Box::new(m20261227_000011_game_images::Migration),
+            Box::new(m20261227_000012_image_files::Migration),
         ]
     }
 }

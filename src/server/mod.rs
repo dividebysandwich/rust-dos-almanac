@@ -6,6 +6,7 @@ pub mod db;
 pub mod dry_run;
 pub mod entities;
 pub mod error;
+pub mod image_store;
 pub mod picture;
 pub mod ratelimit;
 pub mod recommend;
@@ -40,7 +41,7 @@ async fn server_fn_handler(State(state): State<AppState>, req: Request<Body>) ->
 /// `/images/{id}` and `/images/{id}/thumb`. A picture never changes under
 /// its id, but staff may take it away, so caches keep it for a day.
 async fn image_file(state: AppState, actor: Actor, id: i64, thumb: bool) -> error::Result<Response> {
-    let f = service::images::file(&state.db, &actor, id, thumb).await?;
+    let f = service::images::file(&state, &actor, id, thumb).await?;
     let cache = if f.public { "public, max-age=86400" } else { "private, no-store" };
     let headers = [(header::CONTENT_TYPE, f.mime.as_str()), (header::CACHE_CONTROL, cache), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")];
     Ok((headers, f.data).into_response())
@@ -144,6 +145,10 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let leptos = get_configuration(None)?.leptos_options;
     let addr = leptos.site_addr;
     let state = build_state(&config, leptos).await?;
+    if let Err(e) = state.shared.images.prepare() {
+        // Its own text hides the path, for clients.
+        anyhow::bail!("the image folder (ALMANAC_IMAGE_DIR) can't be used: {e:?}");
+    }
 
     // Forget idle rate-limit entries and expired sessions now and then.
     let housekeeping = state.clone();

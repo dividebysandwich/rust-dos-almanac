@@ -48,6 +48,7 @@ The release build is `target/release/rust-dos-almanac` and the static site is
 | Variable | Meaning |
 |---|---|
 | `DATABASE_URL` | Default `sqlite://almanac.db?mode=rwc` |
+| `ALMANAC_IMAGE_DIR` | Folder for uploaded pictures, default `images` in the working directory. Made if missing; the server must be able to write to it. |
 | `LEPTOS_SITE_ADDR` | Address to listen on, e.g. `127.0.0.1:3000` |
 | `LEPTOS_SITE_ROOT` | Path to the `site` directory |
 | `LEPTOS_OUTPUT_NAME` | `rust-dos-almanac` |
@@ -194,13 +195,15 @@ their default too. The values taken out stay in the table
 that the edit names. A migration did the same for the reports stored
 before, and undoing it (`migrate --undo`) puts them
 back. That takes back the migrations after it too, so the reports lose their
-gamepad mappings and speed ranges, and the games their pictures.
+gamepad mappings and speed ranges, and the games their pictures (the files stay in the folder).
 
 Pictures are PNG, JPEG, WebP or GIF files of at most 8 MB and 6000 pixels a
 side. The server decodes each and writes it anew, at most 1600 pixels a side
-and without its metadata, with a thumbnail of at most 320, and keeps both in
-the database (`game_images`), so a backup of the database has them. `GET
-/games` answers with `box_shot`, and `GET /games/{slug}` with `box_shot` and
+and without its metadata, with a thumbnail of at most 320, and keeps both
+as files in `ALMANAC_IMAGE_DIR`: `<id / 1000>/<id>.png` or `.jpg`, and
+`<id>-thumb` beside it. A file that doesn't decode as a picture is refused
+(422) and never stored. The database has only what they are, so back up the
+folder with it. `GET /games` answers with `box_shot`, and `GET /games/{slug}` with `box_shot` and
 `screenshots`: `url` and `thumb_url` (`/images/{id}`, `/images/{id}/thumb`),
 `width` and `height`. A game shows one box shot and up to 24 screenshots.
 Approving another box shot puts the one before back among those that wait. At

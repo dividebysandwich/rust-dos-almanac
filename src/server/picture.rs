@@ -91,10 +91,37 @@ fn encode(img: &DynamicImage, lossless: bool, max_png: usize) -> Result<Encoded>
     Ok(Encoded { mime: "image/jpeg", data })
 }
 
+/// Whether a JPEG goes on to its end marker: the decoder fills in with gray
+/// what is missing from one that was cut short. Goes from segment to
+/// segment, as the photo's own thumbnail in one has an end marker too.
+fn jpeg_is_whole(bytes: &[u8]) -> bool {
+    let mut at = 2; // after the start marker
+    let mut scan = false;
+    while let Some(&[ff, marker]) = bytes.get(at..at + 2) {
+        match (ff, marker) {
+            // A scan's data, up to the next marker.
+            (0xFF, 0x00 | 0xD0..=0xD7) if scan => at += 2,
+            (0xFF, 0xFF) => at += 1,
+            (0xFF, 0xD9) => return scan,
+            (0xFF, _) => {
+                let Some(&[high, low]) = bytes.get(at + 2..at + 4) else { return false };
+                scan |= marker == 0xDA;
+                at += 2 + usize::from(u16::from_be_bytes([high, low]));
+            }
+            _ if scan => at += 1,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// The picture in `bytes` as it is stored, with its thumbnail.
 pub fn process(bytes: &[u8]) -> Result<Picture> {
     let unreadable = |_| Error::invalid("the picture can't be read");
     let (reader, format) = reader(bytes)?;
+    if format == ImageFormat::Jpeg && !jpeg_is_whole(bytes) {
+        return Err(Error::invalid("the picture isn't complete"));
+    }
     let mut decoder = reader.into_decoder().map_err(unreadable)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(unreadable)?;
@@ -137,13 +164,31 @@ mod tests {
     }
 
     #[test]
+    fn a_jpeg_s_end_is_not_its_thumbnail_s() {
+        let plain = file(200, 200, ImageFormat::Jpeg);
+        let mut photo = plain[..2].to_vec();
+        photo.extend_from_slice(&[0xFF, 0xE1, 0, 8, 0xFF, 0xD8, 0xFF, 0xDA, 0xFF, 0xD9]);
+        photo.extend_from_slice(&plain[2..]);
+        assert!(!jpeg_is_whole(&photo[..photo.len() / 2]));
+        photo.extend_from_slice(b"what cameras add");
+        assert!(process(&photo).is_ok());
+    }
+
+    #[test]
     fn what_is_no_picture_or_too_large_is_refused() {
         for bad in [&b""[..], b"MZ not a picture", b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"\x89PNG\r\n\x1a\n"] {
             assert!(check(bad).is_err() && process(bad).is_err());
         }
         let wide = file(MAX_SIDE + 1, 1, ImageFormat::Png);
         assert!(check(&wide).is_err() && process(&wide).is_err());
-        let whole = file(200, 200, ImageFormat::Png);
-        assert!(process(&whole[..whole.len() / 2]).is_err(), "cut short");
+        for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Gif] {
+            let whole = file(200, 200, format);
+            assert!(process(&whole).is_ok());
+            assert!(process(&whole[..whole.len() / 2]).is_err(), "{format:?} cut short");
+            // The start of one, and then something else.
+            let mut fake = whole[..32].to_vec();
+            fake.extend_from_slice(&b"<?php not a picture ?>".repeat(50));
+            assert!(process(&fake).is_err(), "{format:?} in name only");
+        }
     }
 }

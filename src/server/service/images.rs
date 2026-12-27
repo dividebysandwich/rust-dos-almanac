@@ -11,8 +11,8 @@ use crate::server::picture;
 use crate::server::state::AppState;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    Select, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionTrait,
 };
 use std::collections::HashMap;
 use tokio::sync::Semaphore;
@@ -27,25 +27,7 @@ const MAX_WAITING: u64 = 300;
 /// Decoding takes much memory for its time: only so many at once.
 static DECODERS: Semaphore = Semaphore::const_new(2);
 
-/// A picture without its bytes.
-#[derive(Clone, Debug, FromQueryResult)]
-pub struct Row {
-    id: i32,
-    game_id: i32,
-    kind: String,
-    approved: bool,
-    width: i32,
-    height: i32,
-    source_hash: String,
-    created_at: i64,
-}
-
-fn rows(query: Select<game_image::Entity>) -> sea_orm::Selector<sea_orm::SelectModel<Row>> {
-    use game_image::Column::*;
-    query.select_only().columns([Id, GameId, Kind, Approved, Width, Height, SourceHash, CreatedAt]).into_model::<Row>()
-}
-
-impl Row {
+impl game_image::Model {
     fn info(self, actor: &Actor) -> ImageInfo {
         ImageInfo {
             id: self.id.into(),
@@ -68,7 +50,7 @@ pub(super) async fn box_shots(db: &DatabaseConnection, actor: &Actor, game_ids: 
         .filter(game_image::Column::Kind.eq(ImageKind::Box.as_str()))
         .filter(game_image::Column::Approved.eq(true))
         .order_by_asc(game_image::Column::Id);
-    Ok(rows(query).all(db).await?.into_iter().map(|r| (r.game_id, r.info(actor))).collect())
+    Ok(query.all(db).await?.into_iter().map(|r| (r.game_id, r.info(actor))).collect())
 }
 
 /// A game's shown pictures: the box shot, and the screenshots, oldest first.
@@ -77,7 +59,7 @@ pub(super) async fn of_game(db: &DatabaseConnection, actor: &Actor, game_id: i32
         .filter(game_image::Column::GameId.eq(game_id))
         .filter(game_image::Column::Approved.eq(true))
         .order_by_asc(game_image::Column::Id);
-    let all = rows(query).all(db).await?.into_iter().map(|r| r.info(actor));
+    let all = query.all(db).await?.into_iter().map(|r| r.info(actor));
     let (mut boxes, screenshots): (Vec<_>, Vec<_>) = all.partition(|i| i.kind == ImageKind::Box);
     Ok((boxes.pop(), screenshots))
 }
@@ -137,48 +119,40 @@ pub async fn add(state: &AppState, actor: &Actor, slug: &str, kind: ImageKind, b
         make_room(&txn, g.id, kind).await?;
         touch(&txn, g.id).await?;
     }
-    let t = now();
-    let (width, height) = (p.width as i32, p.height as i32);
     let saved = game_image::ActiveModel {
         game_id: Set(g.id),
         kind: Set(kind.as_str().into()),
         approved: Set(staff),
         mime: Set(p.full.mime.into()),
-        width: Set(width),
-        height: Set(height),
-        data: Set(p.full.data),
+        width: Set(p.width as i32),
+        height: Set(p.height as i32),
         thumb_mime: Set(p.thumb.mime.into()),
-        thumb: Set(p.thumb.data),
         user_id: Set(actor.user_id()),
         source_hash: Set(actor.source.clone()),
-        created_at: Set(t),
+        created_at: Set(now()),
         ..Default::default()
     }
     .insert(&txn)
     .await?;
-    txn.commit().await?;
+    // The files before the commit, so no row is without them.
+    let store = &state.shared.images;
+    store.save(saved.id, p).await?;
+    if let Err(e) = txn.commit().await {
+        let _ = store.delete(saved.id, &saved.mime, &saved.thumb_mime).await;
+        return Err(e.into());
+    }
     if let Some(uid) = actor.user_id() {
         log_action(db, uid, "create", "image", saved.id, Some(format!("{} of {}", kind.as_str(), g.slug))).await?;
     }
-    let row = Row {
-        id: saved.id,
-        game_id: g.id,
-        kind: saved.kind,
-        approved: staff,
-        width,
-        height,
-        source_hash: saved.source_hash,
-        created_at: t,
-    };
-    Ok(row.info(actor))
+    Ok(saved.info(actor))
 }
 
 pub fn too_large() -> Error {
     Error::invalid(format!("the picture is larger than {} MB", MAX_IMAGE_BYTES / 1024 / 1024))
 }
 
-async fn row(db: &DatabaseConnection, id: i64) -> Result<Row> {
-    rows(game_image::Entity::find_by_id(id32(id)?)).one(db).await?.ok_or(Error::NotFound)
+async fn row(db: &DatabaseConnection, id: i64) -> Result<game_image::Model> {
+    game_image::Entity::find_by_id(id32(id)?).one(db).await?.ok_or(Error::NotFound)
 }
 
 /// Show a picture to everybody, or take it back.
@@ -209,6 +183,8 @@ pub async fn set_approved(state: &AppState, actor: &Actor, id: i64, approved: bo
 pub async fn delete(state: &AppState, actor: &Actor, id: i64) -> Result<()> {
     let uid = id32(actor.staff()?.id)?;
     let r = row(&state.db, id).await?;
+    // The files first: if that fails, the row still says they are there.
+    state.shared.images.delete(r.id, &r.mime, &r.thumb_mime).await?;
     game_image::Entity::delete_by_id(r.id).exec(&state.db).await?;
     log_action(&state.db, uid, "delete", "image", r.id, Some(format!("{} of game #{}", r.kind, r.game_id))).await
 }
@@ -217,7 +193,7 @@ pub async fn delete(state: &AppState, actor: &Actor, id: i64) -> Result<()> {
 pub async fn waiting(db: &DatabaseConnection, actor: &Actor) -> Result<Vec<ModImage>> {
     actor.staff()?;
     let query = game_image::Entity::find().filter(game_image::Column::Approved.eq(false)).order_by_asc(game_image::Column::Id).limit(50);
-    let found = rows(query).all(db).await?;
+    let found = query.all(db).await?;
     let ids: Vec<i32> = found.iter().map(|r| r.game_id).collect();
     let games: HashMap<i32, game::Model> =
         game::Entity::find().filter(game::Column::Id.is_in(ids)).all(db).await?.into_iter().map(|g| (g.id, g)).collect();
@@ -238,21 +214,14 @@ pub struct ImageFile {
 }
 
 /// A picture's bytes, or its thumbnail's, if the actor may see it.
-pub async fn file(db: &DatabaseConnection, actor: &Actor, id: i64, thumb: bool) -> Result<ImageFile> {
-    use game_image::Column::{Data, Mime, Thumb, ThumbMime};
-    let r = row(db, id).await?;
-    let hidden = game::Entity::find_by_id(r.game_id).one(db).await?.is_none_or(|g| g.hidden);
+pub async fn file(state: &AppState, actor: &Actor, id: i64, thumb: bool) -> Result<ImageFile> {
+    let r = row(&state.db, id).await?;
+    let hidden = game::Entity::find_by_id(r.game_id).one(&state.db).await?.is_none_or(|g| g.hidden);
     let public = r.approved && !hidden;
     if !public && !actor.is_staff() {
         return Err(Error::NotFound);
     }
-    let columns = if thumb { [ThumbMime, Thumb] } else { [Mime, Data] };
-    let (mime, data) = game_image::Entity::find_by_id(r.id)
-        .select_only()
-        .columns(columns)
-        .into_tuple::<(String, Vec<u8>)>()
-        .one(db)
-        .await?
-        .ok_or(Error::NotFound)?;
+    let mime = if thumb { r.thumb_mime } else { r.mime };
+    let data = state.shared.images.read(r.id, &mime, thumb).await?;
     Ok(ImageFile { mime, data, public })
 }

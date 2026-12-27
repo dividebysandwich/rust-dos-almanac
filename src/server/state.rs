@@ -1,4 +1,5 @@
 use super::config::Config;
+use super::image_store::ImageStore;
 use super::ratelimit::RateLimits;
 use axum::extract::FromRef;
 use hmac::{Hmac, Mac};
@@ -21,6 +22,7 @@ pub struct Shared {
     pub trusted_proxies: Vec<IpNet>,
     pub limits: RateLimits,
     pub secure_cookies: bool,
+    pub images: ImageStore,
 }
 
 impl AppState {
@@ -33,6 +35,7 @@ impl AppState {
                 trusted_proxies: config.trusted_proxies(),
                 limits: RateLimits::new(&config.limits),
                 secure_cookies: config.secure_cookies,
+                images: ImageStore::new(&config.image_dir),
             }),
         }
     }

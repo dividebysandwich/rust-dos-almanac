@@ -1171,6 +1171,13 @@ async fn pictures_wait_for_staff_and_then_show() {
     let staff = async |method: Method, uri: &str, body: Option<Value>| c.call(method, uri, body, Some(token), "198.51.100.9", None).await;
     let status = async |uri: &str, token: Option<&str>| raw(&c, Method::GET, uri, "text/plain", Vec::new(), token, "203.0.113.9").await.0;
 
+    let dir = state.shared.images.dir().to_path_buf();
+    let files = || {
+        let mut names: Vec<String> = std::fs::read_dir(dir.join("0")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+
     // An anonymous one waits, and only staff can fetch it.
     let (s, shot) = send("screenshot", png(640, 400), None, "203.0.113.2").await;
     assert_eq!((s, &shot["approved"], &shot["source"]), (StatusCode::OK, &json!(false), &Value::Null), "{shot}");
@@ -1216,13 +1223,16 @@ async fn pictures_wait_for_staff_and_then_show() {
     let (_, hidden) = staff(Method::POST, "/api/v1/moderation/hide-source", Some(json!({"source": source}))).await;
     assert_eq!(hidden["hidden"], 1);
     assert_eq!(status(url, None).await, StatusCode::NOT_FOUND);
+    assert_eq!(files(), ["1-thumb.png", "1.png", "2-thumb.png", "2.png", "3-thumb.png", "3.png"]);
     assert_eq!(staff(Method::DELETE, &one, None).await.0, StatusCode::OK);
     assert_eq!(status(url, Some(token)).await, StatusCode::NOT_FOUND);
+    assert_eq!(files(), ["2-thumb.png", "2.png", "3-thumb.png", "3.png"], "from the folder too");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
 async fn uploads_have_limits() {
-    let (c, _) = Client::new().await;
+    let (c, state) = Client::new().await;
     c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
     let send = async |uri: &str, file: Vec<u8>, peer: &str| raw(&c, Method::POST, uri, "image/png", file, None, peer).await.0;
     let uri = "/api/v1/games/doom/images?kind=screenshot";
@@ -1242,13 +1252,17 @@ async fn uploads_have_limits() {
         assert_eq!(send(uri, png(9, 9), &format!("203.0.113.{}", 10 + n)).await, StatusCode::OK);
     }
     assert_eq!(send(uri, png(9, 9), "203.0.113.30").await, StatusCode::CONFLICT);
+    // Nothing of what was refused is in the folder.
+    let dir = state.shared.images.dir();
+    assert_eq!(std::fs::read_dir(dir.join("0")).unwrap().count(), 24);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// The website's form, as a browser posts it.
 #[tokio::test]
 async fn the_upload_form_takes_a_picture() {
     use leptos::server_fn::ServerFn;
-    let (c, _) = Client::new().await;
+    let (c, state) = Client::new().await;
     c.post("/api/v1/games", json!({"name": "Doom"}), "203.0.113.1").await;
     let form = |file: &[u8]| {
         let mut body = Vec::new();
@@ -1269,6 +1283,7 @@ async fn the_upload_form_takes_a_picture() {
     assert_eq!((s, body.as_str()), (StatusCode::OK, r#"{"slug":"doom","approved":false}"#));
     let (s, body) = send(&vec![0; 9 * 1024 * 1024]).await;
     assert!(s.is_server_error() && body.contains("larger than 8 MB"), "{s} {body}");
+    std::fs::remove_dir_all(state.shared.images.dir()).unwrap();
 }
 
 /// Saved text is text wherever a page shows it, in the fields of the forms

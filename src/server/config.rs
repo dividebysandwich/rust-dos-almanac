@@ -70,6 +70,10 @@ pub struct Config {
     #[arg(long, env = "DATABASE_URL", default_value = "sqlite://almanac.db?mode=rwc", global = true)]
     pub database_url: String,
 
+    /// Folder for the uploaded pictures. Made if it isn't there.
+    #[arg(long, env = "ALMANAC_IMAGE_DIR", default_value = "images", global = true)]
+    pub image_dir: std::path::PathBuf,
+
     /// Secret for hashing client addresses. Generated and stored in the database when unset.
     #[arg(long, env = "ALMANAC_SECRET", hide_env_values = true, global = true)]
     pub secret: Option<String>,
@@ -115,8 +119,13 @@ impl Config {
         }
     }
 
-    /// Defaults with an in-memory database, for tests.
+    /// Defaults with an in-memory database, for tests, and an image folder
+    /// of its own, which is only made when a picture is saved.
     pub fn for_tests() -> Self {
-        Cli::parse_from(["rust-dos-almanac", "--database-url", "sqlite::memory:", "--secure-cookies", "false"]).config
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut config = Cli::parse_from(["rust-dos-almanac", "--database-url", "sqlite::memory:", "--secure-cookies", "false"]).config;
+        config.image_dir = std::env::temp_dir().join(format!("almanac-test-{}-{n}", std::process::id()));
+        config
     }
 }

@@ -1,7 +1,7 @@
 use sea_orm::entity::prelude::*;
 
-/// A box shot or screenshot. `data` and `thumb` are large: lists read
-/// `service::images::Row` instead.
+/// A box shot or screenshot. Its files are in the image folder, named by
+/// its id (`image_store`).
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "game_images")]
 pub struct Model {
@@ -15,11 +15,7 @@ pub struct Model {
     pub mime: String,
     pub width: i32,
     pub height: i32,
-    #[sea_orm(column_type = "Blob")]
-    pub data: Vec<u8>,
     pub thumb_mime: String,
-    #[sea_orm(column_type = "Blob")]
-    pub thumb: Vec<u8>,
     pub user_id: Option<i32>,
     pub source_hash: String,
     pub created_at: i64,

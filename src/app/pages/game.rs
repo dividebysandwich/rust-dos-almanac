@@ -1,4 +1,4 @@
-use crate::app::components::{ActionError, ErrorLine, KeyField, LaunchFields, LaunchView, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text};
+use crate::app::components::{ActionError, ErrorLine, KeyField, LaunchFields, LaunchView, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text, server_escaped};
 use crate::app::fns::*;
 use crate::app::use_session;
 use crate::model::{GameDetail, Recommendation, RecommendationSource, ReportInfo, Scope, VersionInfo, file_lines};
@@ -333,7 +333,7 @@ fn VersionFiles(slug: String, version: VersionInfo) -> impl IntoView {
                                         <div class="field wide">
                                             <label for="f-files">"Files"</label>
                                             <textarea id="f-files" name="files" class="input" rows="8">
-                                                {file_lines(&v.files)}
+                                                {server_escaped(file_lines(&v.files))}
                                             </textarea>
                                         </div>
                                         <Field label="Archive hashes" name="ra_md5" value=v.ra_md5.join(", ") />

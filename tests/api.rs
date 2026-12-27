@@ -915,6 +915,42 @@ async fn reports_name_their_game_fixes() {
     assert_eq!(r["game_fixes"], json!([]), "cleared");
 }
 
+/// Saved text is text wherever a page shows it, in the fields of the forms
+/// that correct it too: a version's files and launch notes, a report's
+/// notes and staff's words on it, and the game's name.
+#[tokio::test]
+async fn saved_text_stays_text_on_every_page() {
+    let (c, state) = Client::new().await;
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap();
+    let words = |n: u8| format!("</textarea></title><b>saved {n}</b>");
+    let shown = |n: u8| format!("&lt;/textarea&gt;&lt;/title&gt;&lt;b&gt;saved {n}");
+    let version = json!({"label": "1.0", "files": [{"name": "<b>saved 1", "crc32": "1a2b3c4d"}], "launch": {"kind": "custom", "notes": words(2)}});
+    let (s, game) = c.post("/api/v1/games", json!({"name": format!("Doom {}", words(3)), "version": version}), "203.0.113.1").await;
+    assert_eq!(s, StatusCode::OK, "{game}");
+    let slug = game["slug"].as_str().unwrap();
+    let report = json!({"game": slug, "rating": "green", "notes": words(4)});
+    let (s, r) = c.post("/api/v1/reports", report, "203.0.113.2").await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let edit = Some(json!({"description": words(5)}));
+    let (s, r) = c.call(Method::PATCH, &format!("/api/v1/reports/{}", r["id"]), edit, Some(token), "198.51.100.9", None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+
+    let game_page = format!("/games/{slug}?v={}", game["versions"][0]["id"]);
+    let edit_page = format!("/reports/{}/edit?game={slug}", r["id"]);
+    for (uri, written) in [(game_page, vec![1, 2, 3]), (format!("/games/{slug}"), vec![3, 4, 5]), (edit_page, vec![4, 5])] {
+        let (s, page) = c.call(Method::GET, &uri, None, Some(token), "198.51.100.9", None).await;
+        let page = page.as_str().unwrap();
+        assert_eq!(s, StatusCode::OK, "{uri}");
+        for n in written {
+            let shown = if n == 1 { "&lt;b&gt;saved 1 1a2b3c4d".to_string() } else { shown(n) };
+            assert!(page.contains(&shown), "{n} is on {uri}");
+        }
+        assert!(!page.contains("<b>saved"), "as text only on {uri}");
+    }
+}
+
 #[tokio::test]
 async fn reports_hold_what_was_chosen_and_vote_for_leaving_the_rest_out() {
     let (c, _) = Client::new().await;

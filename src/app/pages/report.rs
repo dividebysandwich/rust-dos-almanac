@@ -1,4 +1,4 @@
-use crate::app::components::{ActionError, Dialog, ErrorLine, Light, PasteConfig, Window, error_text};
+use crate::app::components::{ActionError, Dialog, ErrorLine, Light, PasteConfig, Window, error_text, server_escaped};
 use crate::app::pages::game::Field;
 use crate::app::fns::{EditReport, SubmitReport, get_game, get_report};
 use crate::app::use_session;
@@ -107,7 +107,7 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
         <div class="field wide">
             <label for="f-notes">"Notes"</label>
             <textarea id="f-notes" name="notes" class="input" rows="3" maxlength="2000" placeholder="What worked, what didn't, what you had to change">
-                {notes}
+                {server_escaped(notes)}
             </textarea>
         </div>
         <p class="hint">"Settings you leave at “—” count as not given. Only fill in what you actually used."</p>
@@ -139,7 +139,7 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
                         <div class="field wide">
                             <label for="f-desc">"Experience (staff)"</label>
                             <textarea id="f-desc" name="description" class="input" rows="5">
-                                {description.clone()}
+                                {server_escaped(description.clone())}
                             </textarea>
                         </div>
                     }

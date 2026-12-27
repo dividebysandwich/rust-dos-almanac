@@ -1,5 +1,6 @@
 //! Data shared by the API, the server functions and the browser.
 
+use crate::speed_range::SpeedRange;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -531,6 +532,10 @@ pub struct ReportInfo {
     /// The player's own gamepad mapping (`gamepad::normalize`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gamepad: Vec<String>,
+    /// The least speed the game was worth playing at, and the one it ran as
+    /// it should at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_range: Option<SpeedRange>,
 }
 
 /// What `POST /reports` answers: the report, and whether it replaced the
@@ -611,6 +616,11 @@ pub struct Recommendation {
     /// section: one report's, for all versions. None without one.
     #[serde(default)]
     pub gamepad: Option<Vec<String>>,
+    /// The speeds to run the game between, for a Rust-DOS that has
+    /// `cycles=auto 10000-60000`. None without any, or where `settings`
+    /// has another speed than `auto`. Older ones don't read it.
+    #[serde(default)]
+    pub speed_range: Option<SpeedRange>,
     /// Defaults of the `[emulator]` settings `machine`, `cpu` and `memsize`
     /// that `settings` leaves out and a report had at the default, for the
     /// clients of `settings_schema::wants_hardware`.
@@ -715,6 +725,11 @@ pub struct NewReport {
     /// profile's `[gamepad]` section (`gamepad::normalize`).
     #[serde(default)]
     pub gamepad: Vec<String>,
+    /// The two speeds of the profile's `cycles=auto 10000-60000`, where the
+    /// player played the game at both. `settings` says `cycles=auto` then,
+    /// or nothing of it.
+    #[serde(default)]
+    pub speed_range: Option<SpeedRange>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -768,6 +783,14 @@ pub struct ReportPatch {
     /// Replaces the gamepad mapping; `[]` clears it.
     #[serde(default)]
     pub gamepad: Option<Vec<String>>,
+    /// Replaces the speed range; `null` clears it.
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    pub speed_range: Option<Option<SpeedRange>>,
+}
+
+/// A field that is there, `null` too: a missing one is the default.
+fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(d).map(Some)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -870,6 +893,8 @@ pub struct PastedConfig {
     pub settings: Vec<(String, String, String)>,
     /// `[gamepad]`'s lines (`gamepad::normalize`).
     pub gamepad: Vec<String>,
+    /// The speeds of `cycles=auto 10000-60000`, where `settings` has `auto`.
+    pub speed_range: Option<SpeedRange>,
     /// Settings of the machine's sections that the almanac doesn't take
     /// (host matters such as `scale`), as `section.key`.
     pub ignored: Vec<String>,
@@ -1000,8 +1025,13 @@ pub fn parse_config(text: &str) -> PastedConfig {
         if old && out.settings.iter().any(|(s, k, _)| s == def.section && k == def.key) && !out.from_old.contains(&def.id()) {
             continue;
         }
-        match def.normalize(value) {
-            Ok(v) => {
+        let range = SpeedRange::of_cycles(value).filter(|_| def.key == "cycles");
+        let value = if range.is_some() { "auto" } else { value };
+        match range.transpose().and_then(|range| Ok((range, def.normalize(value)?))) {
+            Ok((range, v)) => {
+                if def.key == "cycles" {
+                    out.speed_range = range;
+                }
                 if old {
                     out.from_old.push(def.id());
                 } else {
@@ -1037,6 +1067,10 @@ pub fn parse_config(text: &str) -> PastedConfig {
         out.settings.push(("emulator".into(), "cd_pregap".into(), v.into()));
     }
     out.settings.sort_by_key(|(s, k, _)| crate::settings_schema::order(s, k));
+    // A `cycles=default` took the line back.
+    if !out.settings.iter().any(|(_, k, v)| k == "cycles" && v == "auto") {
+        out.speed_range = None;
+    }
     match crate::gamepad::normalize(&out.gamepad) {
         Ok(lines) => out.gamepad = lines,
         Err(e) => {
@@ -1438,6 +1472,21 @@ KEEN4E
         // Taken whole or not at all, and the rest of the profile is.
         let p = parse_config("[gamepad]\nx=space\ny=nosuchkey\n[emulator]\ncpu=486\n");
         assert_eq!((p.gamepad.len(), p.problems.len(), p.settings.len()), (0, 1, 1));
+    }
+
+    #[test]
+    fn a_pasted_profile_gives_its_speed_range() {
+        let of = |cycles: &str| {
+            let p = parse_config(&format!("[emulator]\n{cycles}\n"));
+            let set = p.settings.first().map(|(_, _, v)| v.clone());
+            (p.speed_range.map(|r| r.to_string()), set, p.problems.len())
+        };
+        let auto = Some("auto".to_string());
+        assert_eq!(of("cycles=auto 10000-60000"), (Some("10000-60000".to_string()), auto.clone(), 0));
+        assert_eq!(of("cycles=auto 10000-60000\ncycles=auto"), (None, auto, 0));
+        assert_eq!(of("cycles=auto 10000-60000\ncycles=8000"), (None, Some("8000".to_string()), 0));
+        assert_eq!(of("cycles=auto 10000-60000\ncycles=default"), (None, None, 0));
+        assert_eq!(of("cycles=auto 60000-10000"), (None, None, 1));
     }
 
     #[test]

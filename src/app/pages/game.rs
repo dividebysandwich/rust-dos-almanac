@@ -410,6 +410,14 @@ fn ConfigWindow(slug: String, config: Result<Recommendation, ServerFnError>) -> 
                         </p>
                     }
                 })}
+            {rec.speed_range
+                .map(|range| {
+                    view! {
+                        <h3 class="sub">"Speed range"</h3>
+                        <p class="muted small">"The lowest speed worth playing at, and the one the game runs as it should at. A Rust-DOS that has speed ranges offers it with the settings."</p>
+                        <pre class="code">{format!("[emulator]\ncycles=auto {range}")}</pre>
+                    }
+                })}
             {rec.gamepad
                 .clone()
                 .map(|lines| {
@@ -497,6 +505,7 @@ fn ReportCard(slug: String, report: ReportInfo) -> impl IntoView {
                     }
                 })}
             <SettingChips settings=report.settings.clone() chosen_only=report.chosen_only />
+            {report.speed_range.map(|range| view! { <p class="muted small">{format!("Played at {range} cycles")}</p> })}
             {(!report.gamepad.is_empty())
                 .then(|| {
                     view! {

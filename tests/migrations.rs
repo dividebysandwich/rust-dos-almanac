@@ -186,11 +186,11 @@ async fn undo_goes_back_past_later_migrations() {
         let rows = db.query_all_raw(Statement::from_string(db.get_database_backend(), sql)).await.unwrap();
         rows.iter().map(|r| r.try_get::<String>("", "name").unwrap()).collect::<Vec<_>>()
     };
-    let has = |columns: &[String]| ["chosen_only", "gamepad"].map(|c| columns.iter().any(|x| x == c));
-    assert_eq!(has(&columns().await), [true, true]);
+    let has = |columns: &[String]| ["chosen_only", "gamepad", "speed_range"].map(|c| columns.iter().any(|x| x == c));
+    assert_eq!(has(&columns().await), [true; 3]);
     assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("taken back"));
-    assert_eq!(has(&columns().await), [false, false]);
+    assert_eq!(has(&columns().await), [false; 3]);
     assert!(dry_run::undo_chosen_settings(&db).await.unwrap().contains("nothing was changed"));
     Migrator::up(&db, None).await.unwrap();
-    assert_eq!(has(&columns().await), [true, true]);
+    assert_eq!(has(&columns().await), [true; 3]);
 }

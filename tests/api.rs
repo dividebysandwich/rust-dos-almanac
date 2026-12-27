@@ -10,15 +10,15 @@ use rust_dos_almanac::model::Role;
 use rust_dos_almanac::server::{self, config::Config, service::users};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use std::sync::Mutex;
+use tokio::sync::RwLock;
 use tower::ServiceExt;
 
-/// Held while a test builds its router. Building one renders the app to list
-/// its routes, with resource loading switched off by a flag that is one for
-/// the whole process: a test that finishes first switches it back on while
-/// another is still rendering, whose resources then load outside a request
-/// and panic for want of the `AppState` context.
-static ROUTE_LIST: Mutex<()> = Mutex::new(());
+/// Held for writing while a test builds its router, and for reading while one
+/// is asked. Building one renders the app to list its routes, with resource
+/// loading switched off by a flag that is one for the whole process. A page
+/// that another test renders then waits forever for resources that never
+/// load, and a second router's build would switch the flag back on too early.
+static ROUTE_LIST: RwLock<()> = RwLock::const_new(());
 
 struct Client {
     app: Router,
@@ -29,7 +29,7 @@ impl Client {
         let leptos = LeptosOptions::builder().output_name("rust-dos-almanac").build();
         let state = server::build_state(&Config::for_tests(), leptos).await.unwrap();
         let app = {
-            let _one_at_a_time = ROUTE_LIST.lock().unwrap_or_else(|e| e.into_inner());
+            let _one_at_a_time = ROUTE_LIST.write().await;
             server::router(state.clone())
         };
         (Client { app }, state)
@@ -67,6 +67,7 @@ impl Client {
         let mut req = req.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string()))).unwrap();
         let addr: SocketAddr = format!("{peer}:443").parse().unwrap();
         req.extensions_mut().insert(ConnectInfo(addr));
+        let _no_route_list = ROUTE_LIST.read().await;
         let res = self.app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -1075,9 +1076,9 @@ async fn released_rust_dos_versions_get_the_default_hardware_named() {
     assert_eq!(ini(old, "implied").await, "[emulator]\nmachine=svga\ncpu=486\nmemsize=64\nbuiltin_windows=true\n");
 
     // The website shows what was chosen.
-    let page = c.app.clone().oneshot(Request::builder().uri("/games/fast").header("user-agent", "rust-dos/1.11.0").body(Body::empty()).unwrap());
-    let page = page.await.unwrap().into_body().collect().await.unwrap().to_bytes();
-    let page = String::from_utf8_lossy(&page);
+    let agent = Some("rust-dos/1.11.0");
+    let (_, page) = c.call_as(agent, Method::GET, "/games/fast", None, None, "203.0.113.3", None).await;
+    let page = page.as_str().unwrap();
     assert!(page.contains("pentium_ii") && !page.contains("memsize=64"), "{page}");
 
     // Nobody says what these ran with.

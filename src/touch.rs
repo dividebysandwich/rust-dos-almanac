@@ -5,10 +5,10 @@
 //! They have a field of their own beside the settings: they say something of
 //! the game, count only on a device with a touchscreen, and a Rust-DOS that
 //! doesn't know them reads the rest. A key or a value that this almanac
-//! doesn't know, from a newer Rust-DOS, is left out and the rest is kept.
+//! doesn't know, from a newer Rust-DOS, is left out and the rest is kept,
+//! and so is anything that isn't an object.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// `direct_touch`: its values, and what each says of the game.
 pub const DIRECT: [(&str, &str); 3] = [
@@ -21,7 +21,7 @@ pub const HOLD: [(&str, &str); 2] = [("left", "A long press holds the left butto
 
 /// At least one of the two is there in one that `checked` gave.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "BTreeMap<String, serde_json::Value>")]
+#[serde(from = "serde_json::Value")]
 pub struct Touch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direct_touch: Option<String>,
@@ -29,8 +29,8 @@ pub struct Touch {
     pub touch_hold: Option<String>,
 }
 
-impl From<BTreeMap<String, serde_json::Value>> for Touch {
-    fn from(fields: BTreeMap<String, serde_json::Value>) -> Self {
+impl From<serde_json::Value> for Touch {
+    fn from(fields: serde_json::Value) -> Self {
         let text = |key: &str| fields.get(key).and_then(|v| v.as_str()).unwrap_or_default();
         Self::new(text("direct_touch"), text("touch_hold"))
     }
@@ -72,7 +72,8 @@ impl Touch {
 
     /// One answer from several reports', the newest first: tapped or not,
     /// as most of them say, then the pointer and the long press as most of
-    /// those that tap say. The newest of those that tie counts.
+    /// those that tap say. A report without a long press says that Rust-DOS's
+    /// own did, and counts for none. The newest of those that tie counts.
     pub fn most(reports: &[Self]) -> Option<Self> {
         let direct = |t: &Self| t.direct_touch.clone();
         let taps = most(reports.iter().filter_map(|t| t.direct_touch.as_deref()).map(taps))?;
@@ -81,7 +82,7 @@ impl Touch {
         }
         let tapped = || reports.iter().filter(|t| t.direct_touch.as_deref().is_some_and(self::taps));
         let pointer = most(tapped().filter_map(direct))?;
-        let hold = most(tapped().filter_map(|t| t.touch_hold.clone())).unwrap_or_default();
+        let hold = most(tapped().map(|t| t.touch_hold.clone())).flatten().unwrap_or_default();
         Self::new(&pointer, &hold).checked()
     }
 }
@@ -123,7 +124,7 @@ mod tests {
         assert_eq!(of(r#"{"direct_touch": "hidden", "touch_hold": "middle"}"#).as_deref(), Some("direct_touch=hidden"));
         // The long press says nothing without a tap.
         assert_eq!(of(r#"{"direct_touch": "off", "touch_hold": "right"}"#).as_deref(), Some("direct_touch=off"));
-        for nothing in [r#"{"touch_hold": "right"}"#, r#"{"direct_touch": 1}"#, "{}"] {
+        for nothing in [r#"{"touch_hold": "right"}"#, r#"{"direct_touch": 1}"#, "{}", "\"on\"", "[1]", "true"] {
             assert_eq!(of(nothing), None, "{nothing}");
         }
     }
@@ -144,5 +145,7 @@ mod tests {
         assert_eq!(answer, Some(t("hidden", "right")));
         assert_eq!(Touch::most(&[t("off", ""), t("on", "right")]), Some(t("off", "")));
         assert_eq!(Touch::most(&[t("on", "left"), t("on", "right"), t("on", "right")]), Some(t("on", "right")));
+        // One player's long press isn't what most of them have.
+        assert_eq!(Touch::most(&[t("on", "right"), t("on", ""), t("on", "")]), Some(t("on", "")));
     }
 }

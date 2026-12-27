@@ -141,7 +141,9 @@ stops with an error if the database lacks an earlier migration.
   `touch_hold` is what a long press does, `left` or `right`, and counts only
   beside `on` or `hidden`. A key or a value that the almanac doesn't know is
   left out and the rest is kept, so that a newer Rust-DOS can send more.
-  Staff replace it with `PATCH /reports/{id}` and `touch` (`null` clears it).
+  Staff replace the whole of it with `PATCH /reports/{id}` and `touch`
+  (`null` clears it). There it needs a `direct_touch` that the almanac knows,
+  else it is refused (422).
 
 `GET /games/{slug}/config` answers with one mapping as `gamepad`, the same
 kind of list, from the reports for all versions of the game: a blessed
@@ -164,8 +166,9 @@ can't read `cycles=auto 10000-60000`.
 
 Its `touch` is a blessed report's, chosen among several as the mapping's is.
 Else the green reports for all versions count: whether most of them tap, then
-which pointer and which long press most of those that tap have. Of two that
-tie, the newest counts. It isn't in the `ini`: it goes in a game's profile,
+which pointer and which long press most of those that tap have, where a
+report without a long press counts for leaving it out. Of two that tie, the
+newest counts. It isn't in the `ini`: it goes in a game's profile,
 and counts only on a device with a touchscreen.
 
 `POST /games` and `POST /games/{slug}/versions` take a `key` too (a
@@ -184,8 +187,9 @@ game's slug as `game`, to report on it or add a version to it instead.
 The report and new game forms take a game profile, chosen as a file or
 pasted, and fill themselves in from it, in the browser
 (`model::parse_config`). A line with `default` fills in nothing, and nor
-does the gamepad mapping of a profile that came with a game or in a package
-(`source` or `checked` in `[game]`): it may not be the player's. The file
+do the gamepad mapping and the touch settings of a profile that came with a
+game or in a package (`source` or `checked` in `[game]`): they may not be the
+player's. The file
 itself is never sent.
 
 Report settings are `{"emulator": {"cpu": "486", "memsize": "16"}, "sound": {"sbtype": "sb16"}}`.

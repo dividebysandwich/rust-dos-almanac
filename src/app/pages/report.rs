@@ -62,7 +62,7 @@ fn ReportFields(game: GameDetail, version: Option<i64>, existing: Option<ReportI
     let ask_publisher = new && game.publisher.is_none();
 
     view! {
-        {new.then(|| view! { <PasteConfig hint="Use the game's .conf from the games folder beside rust-dos.conf, or rust-dos.conf itself. Only the game's details, the machine's settings and the gamepad mapping are taken; drives, commands and paths stay with you. With a profile's UUID, this report replaces the one the profile sent before." /> })}
+        {new.then(|| view! { <PasteConfig hint="Use the game's .conf from the games folder beside rust-dos.conf, or rust-dos.conf itself. Only the game's details, the machine's settings, the gamepad mapping and the touch settings are taken; drives, commands and paths stay with you. With a profile's UUID, this report replaces the one the profile sent before." /> })}
         <input type="hidden" name="game" value=game.slug.clone() />
         {new.then(|| view! { <input type="hidden" id="f-key" name="key" value="" /> })}
         <fieldset class="stoplight">

@@ -1166,7 +1166,11 @@ pub fn parse_config(text: &str) -> PastedConfig {
         out.problems.push(why.into());
     }
     // Nor are a package's touch settings.
-    out.touch = Touch::parse(&touch).checked().filter(|_| !came_with_game);
+    out.touch = Touch::parse(&touch).checked();
+    if came_with_game && out.touch.take().is_some() {
+        let why = "the touch settings, as the profile came with its game (if they are yours, choose them in the report)";
+        out.problems.push(why.into());
+    }
     match crate::gamepad::normalize(&out.gamepad) {
         Ok(lines) => out.gamepad = lines,
         Err(e) => {
@@ -1584,7 +1588,8 @@ KEEN4E
         // An input's last line counts, and an unknown value none.
         assert_eq!(of("[touch]\ndirect_touch=off\ndirect_touch=on\ntouch_hold=right\n"), both);
         assert_eq!(of("[touch]\ndirect_touch=maybe\n"), None);
-        assert_eq!(of("[game]\nsource=brought\n[touch]\ndirect_touch=on\n"), None);
+        let p = parse_config("[game]\nsource=brought\n[touch]\ndirect_touch=on\n");
+        assert_eq!((p.touch, p.problems.len()), (None, 1), "left out, and said so");
     }
 
     #[test]

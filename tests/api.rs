@@ -1034,6 +1034,12 @@ async fn reports_say_how_a_game_is_played_with_a_finger() {
     let patch = async |body: Value| c.call(Method::PATCH, &uri, Some(body), Some(token.as_str()), "198.51.100.9", None).await;
     let (_, r) = patch(json!({"notes": "with a finger"})).await;
     assert_eq!(r["touch"], json!({"direct_touch": "hidden"}));
+    // An edit that says nothing the almanac knows is a mistake.
+    for touch in [json!({"touch_hold": "left"}), json!({"direct_touch": "onn"}), json!("on")] {
+        let (s, r) = patch(json!({"touch": touch})).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    }
+    assert_eq!(config().await["touch"], json!({"direct_touch": "hidden"}));
     let (s, r) = patch(json!({"touch": null})).await;
     assert_eq!((s, &r["touch"]), (StatusCode::OK, &Value::Null), "{r}");
     assert_eq!(config().await["touch"], both, "the blessed report says nothing");

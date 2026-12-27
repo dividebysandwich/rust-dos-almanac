@@ -397,7 +397,13 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
         changes.push("gamepad mapping");
     }
     if let Some(t) = patch.touch.clone() {
-        m.touch = Set(touch(t));
+        let kept = touch(t.clone());
+        // What a player sends is taken as far as it is known. An edit that
+        // would clear the field without saying so is a mistake.
+        if t.is_some() && kept.is_none() {
+            return Err(Error::invalid("touch needs a direct_touch of off, on or hidden (null clears it)"));
+        }
+        m.touch = Set(kept);
         changes.push("touch settings");
     }
     // The range the report has after the edit, for its `cycles`.

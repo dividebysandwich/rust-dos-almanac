@@ -1432,6 +1432,15 @@ KEEN4E
     }
 
     #[test]
+    fn a_pasted_profile_gives_its_gamepad_mapping() {
+        let p = parse_config("[game]\nname=Doom\n[GamePad]\n; mine\nX=ctrl\nstart = esc Menu\nx=space Use\n");
+        assert_eq!((p.gamepad, p.problems.len()), (vec!["x=space Use".to_string(), "start=escape Menu".to_string()], 0));
+        // Taken whole or not at all, and the rest of the profile is.
+        let p = parse_config("[gamepad]\nx=space\ny=nosuchkey\n[emulator]\ncpu=486\n");
+        assert_eq!((p.gamepad.len(), p.problems.len(), p.settings.len()), (0, 1, 1));
+    }
+
+    #[test]
     fn keys_are_long_and_plain() {
         assert!(valid_key("0f8fad5b-d9cb-469f-a165-70867728950e"));
         assert!(!valid_key("short"));

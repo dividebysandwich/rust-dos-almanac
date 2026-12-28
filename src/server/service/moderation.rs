@@ -89,6 +89,7 @@ pub async fn hide_source(state: &AppState, actor: &Actor, source: &str) -> Resul
         .await?
         .rows_affected;
     txn.commit().await?;
+    state.shared.stats.clear().await;
     log_action(db, id32(staff.id)?, "hide-source", "source", 0, Some(format!("{source}: {n} entries"))).await?;
     Ok(n)
 }

@@ -130,6 +130,49 @@ pub fn consensus(votes: &[Vote]) -> Vec<RecommendedSetting> {
     out
 }
 
+/// The settings of a blessed report, as recommended.
+fn blessed_settings(vote: &Vote) -> Vec<RecommendedSetting> {
+    let settings = vote.settings.iter().cloned();
+    settings.map(|(section, key, value)| RecommendedSetting { section, key, value, agree: None, voters: None, implied: false }).collect()
+}
+
+/// What is recommended for a game as a whole, for the statistics.
+pub struct GameSettings {
+    pub settings: Vec<RecommendedSetting>,
+    /// The votes it came from.
+    votes: Vec<Vote>,
+}
+
+impl GameSettings {
+    /// As [`recommend`] without a version: from the `blessed` report, or
+    /// else from `votes`. None when no report says anything of settings.
+    pub fn of(blessed: Option<Vote>, votes: Vec<Vote>, windows: bool) -> Option<Self> {
+        let (mut settings, mut votes) = match blessed {
+            Some(vote) => (blessed_settings(&vote), vec![vote]),
+            None => {
+                let votes: Vec<Vote> = votes.into_iter().filter(|v| weight(v.rating) > 0.0).collect();
+                (consensus(&votes), votes)
+            }
+        };
+        votes.retain(|v| v.chosen_only || !v.settings.is_empty());
+        if votes.is_empty() {
+            return None;
+        }
+        imply_platform(&mut settings, windows);
+        Some(GameSettings { settings, votes })
+    }
+
+    /// The value recommended; `Some(None)` where the game is known to run
+    /// at the default, and None where no report says.
+    pub fn value(&self, section: &str, key: &str) -> Option<Option<&str>> {
+        if let Some(s) = self.settings.iter().find(|s| s.section == section && s.key == key) {
+            return Some(Some(&s.value));
+        }
+        let lacks = |v: &Vote| !v.settings.iter().any(|(s, k, _)| s == section && k == key);
+        self.votes.iter().any(|v| v.chosen_only && lacks(v)).then_some(None)
+    }
+}
+
 async fn votes_for(db: &DatabaseConnection, reports: &[report::Model]) -> Result<Vec<Vote>> {
     let ids: Vec<i32> = reports.iter().map(|r| r.id).collect();
     let mut settings: HashMap<i32, Vec<(String, String, String)>> = HashMap::new();
@@ -410,11 +453,7 @@ pub async fn recommend(db: &DatabaseConnection, game: &game::Model, version_id: 
         // A hidden report's blessing is suspended, not followed.
         let Some(r) = reports.iter().find(|r| r.id == b.report_id) else { continue };
         let votes = votes_for(db, std::slice::from_ref(r)).await?;
-        let mut settings: Vec<RecommendedSetting> = votes
-            .iter()
-            .flat_map(|v| v.settings.iter().cloned())
-            .map(|(section, key, value)| RecommendedSetting { section, key, value, agree: None, voters: None, implied: false })
-            .collect();
+        let mut settings: Vec<RecommendedSetting> = votes.iter().flat_map(blessed_settings).collect();
         imply_platform(&mut settings, windows);
         let blessed_by = match b.user_id {
             Some(uid) => user::Entity::find_by_id(uid).one(db).await?.map(|u| u.username),

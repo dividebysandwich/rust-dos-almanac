@@ -18,6 +18,10 @@ rust-dos.com's Turbo Vision desktop, and a JSON API Rust-DOS can query.
   touchscreen. A game has what most green reports say.
 - Games have a box shot and screenshots. Anyone can upload them; one from
   somebody who isn't staff shows once a moderator has approved it.
+- A statistics page (`/stats`) shows how many games run well, by platform
+  and era, and which settings they need. It is counted from the public reports
+  and kept in memory until a game, version, report or blessing changes, for
+  10 minutes at most.
 - Moderators and admins can edit or hide anything, write experience
   descriptions, and **bless** one report per game + version, which then
   overrides the consensus.

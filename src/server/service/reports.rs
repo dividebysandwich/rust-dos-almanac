@@ -354,6 +354,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewReport) -> Result
     }
     games::touch(&txn, g.id).await?;
     txn.commit().await?;
+    state.shared.stats.clear().await;
     let report = infos(db, actor, vec![r]).await?.pop().ok_or(Error::NotFound)?;
     Ok(ReportSaved { report, replaced })
 }
@@ -461,6 +462,7 @@ pub async fn update(state: &AppState, actor: &Actor, id: i64, patch: ReportPatch
         blessing::Entity::delete_many().filter(blessing::Column::ReportId.eq(r.id)).exec(&txn).await?;
     }
     txn.commit().await?;
+    state.shared.stats.clear().await;
     let action = match patch.hidden {
         Some(true) => "hide",
         Some(false) => "unhide",
@@ -496,6 +498,7 @@ pub async fn bless(state: &AppState, actor: &Actor, id: i64) -> Result<ReportInf
     .insert(&txn)
     .await?;
     txn.commit().await?;
+    state.shared.stats.clear().await;
     log_action(db, id32(staff.id)?, "bless", "report", r.id, None).await?;
     infos(db, actor, vec![r]).await?.pop().ok_or(Error::NotFound)
 }
@@ -517,6 +520,7 @@ pub async fn unbless(state: &AppState, actor: &Actor, slug: &str, version_id: Op
     if removed.rows_affected == 0 {
         return Err(Error::NotFound);
     }
+    state.shared.stats.clear().await;
     log_action(db, id32(staff.id)?, "unbless", "game", g.id, version_id.map(|v| format!("version {v}"))).await?;
     Ok(())
 }

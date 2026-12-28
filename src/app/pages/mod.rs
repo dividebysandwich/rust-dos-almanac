@@ -4,6 +4,7 @@ pub mod home;
 pub mod images;
 pub mod report;
 pub mod staff;
+pub mod stats;
 
 use crate::app::components::{Dialog, Light, Window};
 use crate::model::Rating;

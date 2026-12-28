@@ -87,6 +87,7 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("/mod") view=pages::staff::ModerationPage />
                         <Route path=path!("/mod/log") view=pages::staff::LogPage />
                         <Route path=path!("/admin/users") view=pages::staff::UsersPage />
+                        <Route path=path!("/stats") view=pages::stats::StatsPage />
                         <Route path=path!("/about") view=pages::AboutPage />
                     </Routes>
                 </div>
@@ -98,9 +99,10 @@ pub fn App() -> impl IntoView {
 
 /// A menu title with its hot key in red, as Turbo Vision draws them.
 #[component]
-fn MenuItem(href: &'static str, hot: &'static str, rest: &'static str, #[prop(optional)] key: &'static str) -> impl IntoView {
+fn MenuItem(href: &'static str, #[prop(optional)] before: &'static str, hot: &'static str, rest: &'static str, #[prop(optional)] key: &'static str) -> impl IntoView {
     view! {
         <A href=href attr:class="mb-title" attr:accesskey=key>
+            {before}
             <span class="hk">{hot}</span>
             {rest}
         </A>
@@ -118,6 +120,7 @@ fn MenuBar() -> impl IntoView {
                 </A>
                 <MenuItem href="/" hot="G" rest="ames" key="g" />
                 <MenuItem href="/new" hot="N" rest="ew game" key="n" />
+                <MenuItem href="/stats" before="S" hot="t" rest="atistics" key="t" />
                 <Transition fallback=|| ()>
                     {move || {
                         session

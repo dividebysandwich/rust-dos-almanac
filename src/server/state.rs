@@ -1,6 +1,7 @@
 use super::config::Config;
 use super::image_store::ImageStore;
 use super::ratelimit::RateLimits;
+use super::service::stats::StatsCache;
 use axum::extract::FromRef;
 use hmac::{Hmac, Mac};
 use ipnet::IpNet;
@@ -23,6 +24,7 @@ pub struct Shared {
     pub limits: RateLimits,
     pub secure_cookies: bool,
     pub images: ImageStore,
+    pub stats: StatsCache,
 }
 
 impl AppState {
@@ -36,6 +38,7 @@ impl AppState {
                 limits: RateLimits::new(&config.limits),
                 secure_cookies: config.secure_cookies,
                 images: ImageStore::new(&config.image_dir),
+                stats: StatsCache::default(),
             }),
         }
     }

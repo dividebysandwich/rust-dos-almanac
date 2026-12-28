@@ -402,6 +402,7 @@ pub async fn create(state: &AppState, actor: &Actor, input: NewGame) -> Result<G
         insert_version(&txn, actor, g.id, v, version_key).await?;
     }
     txn.commit().await?;
+    state.shared.stats.clear().await;
     if let Some(uid) = actor.user_id() {
         log_action(db, uid, "create", "game", g.id, None).await?;
     }
@@ -463,6 +464,7 @@ pub async fn add_version(state: &AppState, actor: &Actor, slug: &str, input: New
     let v = insert_version(&txn, actor, g.id, &input, owner_key).await?;
     touch(&txn, g.id).await?;
     txn.commit().await?;
+    state.shared.stats.clear().await;
     if let Some(uid) = actor.user_id() {
         log_action(db, uid, "create", "version", v.id, None).await?;
     }
@@ -512,6 +514,7 @@ pub async fn update(state: &AppState, actor: &Actor, slug: &str, patch: GamePatc
             // What staff wrote stays: the adder no longer corrects it.
             m.owner_key = Set(None);
             let g = m.update(db).await?;
+            state.shared.stats.clear().await;
             let action = match patch.hidden {
                 Some(true) => "hide",
                 Some(false) => "unhide",
@@ -523,6 +526,7 @@ pub async fn update(state: &AppState, actor: &Actor, slug: &str, patch: GamePatc
         Editor::Owner => {
             actor.spend_write(state)?;
             let g = m.update(db).await?;
+            state.shared.stats.clear().await;
             log_owner_edit(db, actor, "game", g.id, &changes).await?;
             detail(db, actor, g).await
         }
@@ -610,6 +614,7 @@ pub async fn update_version(state: &AppState, actor: &Actor, version_id: i64, pa
     }
     touch(&txn, g.id).await?;
     txn.commit().await?;
+    state.shared.stats.clear().await;
     match who {
         Editor::Staff(uid) => {
             let action = match patch.hidden {

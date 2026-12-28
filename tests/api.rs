@@ -1578,3 +1578,107 @@ async fn an_edit_keeps_the_defaults_a_report_was_sent_with() {
     assert_eq!(r["settings"], json!([{"section": "emulator", "key": "cycles", "value": "20000"}]));
     assert_eq!((r["chosen_only"].clone(), defaults().await.len()), (json!(true), 45));
 }
+
+/// The statistics count each game once, by what is recommended for it, and
+/// nothing hidden.
+#[tokio::test]
+async fn statistics() {
+    use rust_dos_almanac::model::{ERAS, GameTally, Platform, StatValue, ValueCount};
+    use rust_dos_almanac::server::service::stats::{MAX_AGE, stats};
+    let (c, state) = Client::new().await;
+    assert_eq!(stats(&state.db).await.unwrap().games, GameTally::default());
+    users::create_direct(&state.db, "admin", "correct horse battery", Role::Admin).await.unwrap();
+    let (_, login) = c.post("/api/v1/auth/login", json!({"username": "admin", "password": "correct horse battery"}), "198.51.100.9").await;
+    let token = login["token"].as_str().unwrap().to_string();
+    let staff = |method, uri: String, body| {
+        let (c, token) = (&c, &token);
+        async move { c.call(method, &uri, body, Some(token), "198.51.100.9", None).await }
+    };
+    for (name, platform, year) in [
+        ("Keen", "dos", Some(1991)),
+        ("Doom", "dos", Some(1993)),
+        ("Chips", "win16", None),
+        ("Unplayed", "dos", Some(1984)),
+        ("Spam", "dos", Some(1999)),
+    ] {
+        let game = json!({"name": name, "year": year, "version": {"label": "1.0", "platform": platform}});
+        let (s, g) = staff(Method::POST, "/api/v1/games".into(), Some(game)).await;
+        assert_eq!(s, StatusCode::OK, "{g}");
+    }
+    let mut ids = Vec::new();
+    for (game, rating, cpu) in [
+        ("keen", "green", "486"),
+        ("keen", "green", "486"),
+        ("keen", "yellow", "pentium"),
+        ("doom", "red", "386"),
+        ("chips", "yellow", "pentium"),
+        ("spam", "green", "386"),
+        ("doom", "green", "386"),
+    ] {
+        let report = json!({"game": game, "rating": rating, "settings": {"emulator": {"cpu": cpu}}, "chosen_only": true});
+        let (s, r) = staff(Method::POST, "/api/v1/reports".into(), Some(report)).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        ids.push(r["id"].as_i64().unwrap());
+    }
+    for uri in ["/api/v1/games/spam".to_string(), format!("/api/v1/reports/{}", ids[6])] {
+        assert_eq!(staff(Method::PATCH, uri, Some(json!({"hidden": true}))).await.0, StatusCode::OK);
+    }
+
+    let st = stats(&state.db).await.unwrap();
+    assert_eq!(st.games, GameTally { green: 1, yellow: 1, red: 1, unrated: 1 });
+    assert_eq!(st.reports, 5);
+    let platforms: Vec<_> = st.platforms.iter().map(|p| (p.platform, p.games.total())).collect();
+    assert_eq!(platforms, [(Some(Platform::Dos), 3), (Some(Platform::Win16), 1)]);
+    let eras: Vec<_> = st.eras.iter().map(|e| (e.era.map(|i| ERAS[i].1), e.games)).collect();
+    assert_eq!(
+        eras,
+        [
+            (Some("Before 1985"), GameTally { unrated: 1, ..Default::default() }),
+            (Some("1990 to 1994"), GameTally { green: 1, red: 1, ..Default::default() }),
+            (None, GameTally { yellow: 1, ..Default::default() }),
+        ]
+    );
+    // Doom's only visible report is red, so nothing is recommended for it.
+    assert_eq!(st.games_with_settings, 2);
+    let most: Vec<_> = st.most_set.iter().map(|s| (s.key.as_str(), s.games)).collect();
+    assert_eq!(most, [("cpu", 2), ("builtin_windows", 1)]);
+    let value = |st: &rust_dos_almanac::model::Stats, key: &str| st.values.iter().find(|v| v.key == key).unwrap().values.clone();
+    let set = |v: &str, games| ValueCount { value: StatValue::Set(v.into()), games };
+    assert_eq!(value(&st, "cpu"), [set("486", 1), set("pentium", 1)]);
+    assert_eq!(value(&st, "memsize"), [ValueCount { value: StatValue::Default, games: 2 }]);
+
+    // A blessed report is what counts for its game.
+    assert_eq!(staff(Method::POST, format!("/api/v1/reports/{}/bless", ids[2]), None).await.0, StatusCode::OK);
+    assert_eq!(value(&stats(&state.db).await.unwrap(), "cpu"), [set("pentium", 2)]);
+
+    let (s, page) = c.get("/stats").await;
+    let page = page.as_str().unwrap();
+    assert_eq!(s, StatusCode::OK);
+    assert!(page.contains("Game compatibility") && page.contains("1990 to 1994") && page.contains("Most common values"), "{page}");
+
+    // They are counted once, until something changes.
+    let cached = || async { state.shared.stats.get(&state.db, MAX_AGE).await.unwrap() };
+    let mut before = cached().await;
+    assert!(std::sync::Arc::ptr_eq(&before, &cached().await));
+    let version = staff(Method::GET, "/api/v1/games/keen".into(), None).await.1["versions"][0]["id"].as_i64().unwrap();
+    let late = json!({"game": "keen", "rating": "red", "settings": {}});
+    for (method, uri, body) in [
+        (Method::POST, "/api/v1/games".to_string(), Some(json!({"name": "Late"}))),
+        (Method::PATCH, "/api/v1/games/late".into(), Some(json!({"year": 2001}))),
+        (Method::PATCH, "/api/v1/games/late".into(), Some(json!({"hidden": true}))),
+        (Method::POST, "/api/v1/games/keen/versions".into(), Some(json!({"label": "2.0", "platform": "win32"}))),
+        (Method::PATCH, format!("/api/v1/versions/{version}"), Some(json!({"platform": "win16"}))),
+        (Method::POST, "/api/v1/reports".into(), Some(late)),
+        (Method::PATCH, format!("/api/v1/reports/{}", ids[0]), Some(json!({"rating": "red"}))),
+        (Method::DELETE, "/api/v1/games/keen/blessing".into(), None),
+        (Method::POST, format!("/api/v1/reports/{}/bless", ids[2]), None),
+        (Method::POST, "/api/v1/moderation/hide-source".into(), Some(json!({"source": "nobody"}))),
+    ] {
+        let (s, answer) = staff(method, uri.clone(), body).await;
+        assert!(s.is_success(), "{uri}: {s} {answer}");
+        let after = cached().await;
+        assert!(!std::sync::Arc::ptr_eq(&before, &after), "{uri} left the old statistics");
+        assert_eq!(*after, stats(&state.db).await.unwrap(), "{uri}");
+        before = after;
+    }
+}

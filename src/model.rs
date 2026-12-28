@@ -215,6 +215,110 @@ impl RatingSummary {
     }
 }
 
+/// How many games run how well, each by its overall colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameTally {
+    pub green: u32,
+    pub yellow: u32,
+    pub red: u32,
+    /// Games without a report.
+    pub unrated: u32,
+}
+
+impl GameTally {
+    pub fn add(&mut self, overall: Option<Rating>) {
+        match overall {
+            Some(Rating::Green) => self.green += 1,
+            Some(Rating::Yellow) => self.yellow += 1,
+            Some(Rating::Red) => self.red += 1,
+            None => self.unrated += 1,
+        }
+    }
+
+    pub fn rated(&self) -> u32 {
+        self.green + self.yellow + self.red
+    }
+
+    pub fn total(&self) -> u32 {
+        self.rated() + self.unrated
+    }
+}
+
+/// A platform's games; one with versions for two platforms is in both.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlatformStats {
+    /// None for games whose platform nobody gave.
+    pub platform: Option<Platform>,
+    pub games: GameTally,
+}
+
+/// The eras games are counted by: the first year of each, and its name.
+pub const ERAS: &[(i32, &str)] =
+    &[(i32::MIN, "Before 1985"), (1985, "1985 to 1989"), (1990, "1990 to 1994"), (1995, "1995 to 1999"), (2000, "2000 and later")];
+
+/// The place in [`ERAS`] of a game from `year`.
+pub fn era_of(year: i32) -> usize {
+    ERAS.iter().rposition(|(from, _)| year >= *from).unwrap_or(0)
+}
+
+/// The games of an era, by the year they came out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EraStats {
+    /// The era's place in [`ERAS`]; None for games without a year.
+    pub era: Option<usize>,
+    pub games: GameTally,
+}
+
+/// How many games a setting is recommended for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingCount {
+    pub section: String,
+    pub key: String,
+    pub games: u32,
+}
+
+/// What games run with in one setting.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingValues {
+    pub section: String,
+    pub key: String,
+    /// The games of which it is known: the sum of `values`.
+    pub games: u32,
+    /// Each value and its games, most first.
+    pub values: Vec<ValueCount>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ValueCount {
+    pub value: StatValue,
+    pub games: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum StatValue {
+    /// A value as recommended, or a range of speeds for `cycles`.
+    Set(String),
+    /// Nobody had to choose one.
+    Default,
+    /// All values rarer than those listed.
+    Other,
+}
+
+/// The statistics page, from public games and reports only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stats {
+    pub games: GameTally,
+    pub reports: u32,
+    pub platforms: Vec<PlatformStats>,
+    /// The eras that have games, oldest first.
+    pub eras: Vec<EraStats>,
+    /// Games whose reports say which settings to use.
+    pub games_with_settings: u32,
+    /// The settings recommended for the most games, most first.
+    pub most_set: Vec<SettingCount>,
+    pub values: Vec<SettingValues>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GameSummary {
     pub id: i64,

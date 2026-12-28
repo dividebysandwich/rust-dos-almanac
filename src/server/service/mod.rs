@@ -5,6 +5,7 @@ pub mod games;
 pub mod images;
 pub mod moderation;
 pub mod reports;
+pub mod stats;
 pub mod users;
 
 use super::auth::{Actor, now};

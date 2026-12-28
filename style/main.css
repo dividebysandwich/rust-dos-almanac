@@ -642,3 +642,31 @@ input[type="file"]:focus-visible::file-selector-button { color: var(--white); }
   .games .box-col:empty { display: none; }
   .games tr { display: flow-root; }
 }
+
+/* ─── Statistics ────────────────────────────────────────────────────── */
+
+.stats .win-body { line-height: 1.25; }
+.stat-lead { color: var(--white); }
+.stat-table { width: 100%; border-collapse: collapse; line-height: 1; }
+.stat-table caption { text-align: left; color: var(--yellow); padding-bottom: 0.5em; }
+.stat-table th { font-weight: normal; text-align: left; color: var(--white); white-space: nowrap; }
+.stat-table thead th { color: var(--lcyan); }
+.stat-table th, .stat-table td { padding: 0.25em 2ch 0.25em 0; }
+.stat-table .num { text-align: right; white-space: nowrap; }
+.stat-table .num:last-child { padding-right: 0; }
+.stat-table .bar-col { width: 100%; }
+.stat-table .pct { color: var(--lcyan); white-space: pre; }
+.bar { display: flex; gap: calc(var(--px) * 2); height: calc(var(--px) * 12); min-width: 8ch; background: var(--black); }
+.bar:not(:has(.fill)) { background: none; }
+.bar .seg { flex: 1 1 0; min-width: calc(var(--px) * 2); background: currentColor; forced-color-adjust: none; }
+.bar .fill { min-width: calc(var(--px) * 2); background: var(--lcyan); forced-color-adjust: none; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(48ch, 100%), 1fr)); gap: 2em 6ch; align-items: start; }
+
+/* Narrow screens: the numbers under the platform's bar, each named. */
+@container desk (max-width: 80ch) {
+  .compat thead { display: none; }
+  .compat, .compat tbody, .compat tr, .compat th, .compat td { display: block; }
+  .compat tr { padding-bottom: 1em; }
+  .stat-table.compat .num { text-align: left; padding: 0; }
+  .compat .num::before { content: attr(data-label) ": "; color: var(--lcyan); }
+}

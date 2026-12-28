@@ -17,7 +17,7 @@ use std::collections::HashMap;
 #[cfg(feature = "ssr")]
 mod ssr {
     pub use crate::server::auth::{self, Actor};
-    pub use crate::server::service::{games, images, moderation, reports, users};
+    pub use crate::server::service::{games, images, moderation, reports, stats, users};
     pub use crate::server::state::AppState;
     use leptos::prelude::*;
 
@@ -119,6 +119,14 @@ pub async fn logout() -> Result<(), ServerFnError> {
 pub async fn search_games(q: String, platform: PlatformFilter, page: u64) -> Result<Vec<GameSummary>, ServerFnError> {
     let (state, actor) = ctx().await?;
     Ok(games::search(&state.db, &actor, &q, platform, page).await?)
+}
+
+#[server(prefix = "/_sfn")]
+pub async fn get_stats() -> Result<Stats, ServerFnError> {
+    // The same for everybody, so who asks isn't looked up.
+    let state = expect_context::<AppState>();
+    let stats = state.shared.stats.get(&state.db, stats::MAX_AGE).await?;
+    Ok((*stats).clone())
 }
 
 #[server(prefix = "/_sfn")]

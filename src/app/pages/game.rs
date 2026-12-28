@@ -1,4 +1,4 @@
-use crate::app::components::{ActionError, ErrorLine, GamepadMapping, KeyField, LaunchFields, LaunchView, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text, server_escaped};
+use crate::app::components::{ActionError, ConfirmButton, ErrorLine, GamepadMapping, KeyField, LaunchFields, LaunchView, Light, PlatformBadge, PlatformSelect, RatingBar, RecommendedTable, SettingChips, Window, date, error_text, server_escaped};
 use crate::app::fns::*;
 use crate::app::pages::images::{Gallery, HideShot, Shot, Upload, UploadForm, upload_action};
 use crate::app::use_session;
@@ -181,13 +181,14 @@ fn GameHeader(game: GameDetail, report_href: String) -> impl IntoView {
                                     <ActionForm action=actions.hide_game attr:class="inline">
                                         <input type="hidden" name="slug" value=slug_a />
                                         <input type="hidden" name="hidden" value=(!hidden).to_string() />
-                                        <button type="submit" class="btn small">
-                                            {if hidden { "Unhide game" } else { "Hide game" }}
-                                        </button>
+                                        <ConfirmButton
+                                            label=if hidden { "Unhide game" } else { "Hide game" }
+                                            question=(!hidden).then(|| format!("Hide {} and everything about it from visitors?", g.name))
+                                        />
                                     </ActionForm>
                                     })}
                                     <details class="edit">
-                                        <summary class="btn small">{if staff { "Edit game" } else { "Correct game details" }}</summary>
+                                        <summary class="btn small" class:is-staff=staff>{if staff { "Edit game" } else { "Correct game details" }}</summary>
                                         <ActionForm action=actions.edit_game attr:class="form">
                                             <input type="hidden" name="slug" value=slug_b />
                                             {(!staff).then(|| view! {
@@ -202,7 +203,7 @@ fn GameHeader(game: GameDetail, report_href: String) -> impl IntoView {
                                             <Field label="Publisher" name="publisher" value=publisher />
                                             <Field label="Aliases" name="aliases" value=aliases />
                                             <p class="form-buttons">
-                                                <button type="submit" class="btn is-default">
+                                                <button type="submit" class="btn is-default" class:is-staff=staff>
                                                     "Save"
                                                 </button>
                                             </p>
@@ -335,19 +336,18 @@ fn VersionFiles(slug: String, version: VersionInfo) -> impl IntoView {
                 let staff = session.is_staff();
                 let v = v.clone();
                 let (id_a, id_b) = (v.id.to_string(), v.id.to_string());
+                let hide_question = (!v.hidden).then(|| format!("Hide the version \"{}\" from visitors?", v.label));
                 view! {
                             <div class="staff-bar">
                                 {staff.then(|| view! {
                                 <ActionForm action=actions.hide_version attr:class="inline">
                                     <input type="hidden" name="id" value=id_a />
                                     <input type="hidden" name="hidden" value=(!v.hidden).to_string() />
-                                    <button type="submit" class="btn small">
-                                        {if v.hidden { "Unhide version" } else { "Hide version" }}
-                                    </button>
+                                    <ConfirmButton label=if v.hidden { "Unhide version" } else { "Hide version" } question=hide_question />
                                 </ActionForm>
                                 })}
                                 <details class="edit">
-                                    <summary class="btn small">{if staff { "Edit version" } else { "Correct this version" }}</summary>
+                                    <summary class="btn small" class:is-staff=staff>{if staff { "Edit version" } else { "Correct this version" }}</summary>
                                     <ActionForm action=actions.edit_version attr:class="form">
                                         <input type="hidden" name="id" value=id_b />
                                         {(!staff).then(|| view! {
@@ -368,7 +368,7 @@ fn VersionFiles(slug: String, version: VersionInfo) -> impl IntoView {
                                         <Field label="Archive hashes" name="ra_md5" value=v.ra_md5.join(", ") />
                                         <LaunchFields value=v.launch.clone() />
                                         <p class="form-buttons">
-                                            <button type="submit" class="btn is-default">
+                                            <button type="submit" class="btn is-default" class:is-staff=staff>
                                                 "Save"
                                             </button>
                                         </p>
@@ -473,9 +473,10 @@ fn ConfigWindow(slug: String, config: Result<Recommendation, ServerFnError>) -> 
                             <ActionForm action=actions.unbless attr:class="inline">
                                 <input type="hidden" name="slug" value=slug.clone() />
                                 {version.map(|v| view! { <input type="hidden" name="version" value=v.to_string() /> })}
-                                <button type="submit" class="btn small">
-                                    "Remove blessing"
-                                </button>
+                                <ConfirmButton
+                                    label="Remove blessing"
+                                    question="Remove the blessing? The recommended settings go back to what the reports agree on.".to_string()
+                                />
                             </ActionForm>
                             <ActionError action=actions.unbless />
                         }
@@ -558,22 +559,23 @@ fn ReportCard(slug: String, report: ReportInfo) -> impl IntoView {
                                 <ActionForm action=actions.hide_report attr:class="inline">
                                     <input type="hidden" name="id" value=r.id.to_string() />
                                     <input type="hidden" name="hidden" value=(!r.hidden).to_string() />
-                                    <button type="submit" class="btn small">
-                                        {if r.hidden { "Unhide" } else { "Hide" }}
-                                    </button>
+                                    <ConfirmButton
+                                        label=if r.hidden { "Unhide" } else { "Hide" }
+                                        question=(!r.hidden).then(|| format!("Hide report #{} from visitors?", r.id))
+                                    />
                                 </ActionForm>
                                 {(!r.blessed && !r.hidden)
                                     .then(|| {
                                         view! {
                                             <ActionForm action=actions.bless attr:class="inline">
                                                 <input type="hidden" name="id" value=r.id.to_string() />
-                                                <button type="submit" class="btn small">
+                                                <button type="submit" class="btn small is-staff">
                                                     "★ Bless"
                                                 </button>
                                             </ActionForm>
                                         }
                                     })}
-                                <A href=edit attr:class="btn small">
+                                <A href=edit attr:class="btn small is-staff">
                                     "Edit"
                                 </A>
                                 <A href=format!("/mod?source={source}") attr:class="source-link" attr:title="Everything from this source">

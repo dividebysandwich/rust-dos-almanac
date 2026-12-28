@@ -1,7 +1,7 @@
 //! A game's pictures: the gallery on its page, the form that adds to it,
 //! and the queue of those that wait for staff.
 
-use crate::app::components::{ErrorLine, error_text};
+use crate::app::components::{ConfirmButton, ErrorLine, error_text};
 use crate::app::fns::*;
 use crate::app::use_session;
 use crate::model::{ImageInfo, ImageKind, ModImage};
@@ -36,9 +36,10 @@ pub fn HideShot(id: i64, action: ServerAction<ApproveImage>) -> impl IntoView {
                 <ActionForm action attr:class="inline">
                     <input type="hidden" name="id" value=id.to_string() />
                     <input type="hidden" name="approved" value="false" />
-                    <button type="submit" class="btn small">
-                        "Hide"
-                    </button>
+                    <ConfirmButton
+                        label="Hide"
+                        question="Hide this picture from visitors? It goes back to those that wait for a moderator.".to_string()
+                    />
                 </ActionForm>
             }
         })
@@ -217,6 +218,7 @@ pub fn Waiting(images: Vec<ModImage>, approve: ServerAction<ApproveImage>, delet
                     let (id_a, id_b) = (m.image.id.to_string(), m.image.id.to_string());
                     let source = m.image.source.clone().unwrap_or_default();
                     let kind = m.image.kind.label();
+                    let delete_question = format!("Delete this picture of {} for good? This can't be undone.", m.game_name);
                     view! {
                         <li>
                             <Shot image=m.image alt=format!("{kind} of {}", m.game_name) />
@@ -230,15 +232,13 @@ pub fn Waiting(images: Vec<ModImage>, approve: ServerAction<ApproveImage>, delet
                                 <ActionForm action=approve attr:class="inline">
                                     <input type="hidden" name="id" value=id_a />
                                     <input type="hidden" name="approved" value="true" />
-                                    <button type="submit" class="btn small">
+                                    <button type="submit" class="btn small is-staff">
                                         "Show"
                                     </button>
                                 </ActionForm>
                                 <ActionForm action=delete attr:class="inline">
                                     <input type="hidden" name="id" value=id_b />
-                                    <button type="submit" class="btn small">
-                                        "Delete"
-                                    </button>
+                                    <ConfirmButton label="Delete" question=delete_question />
                                 </ActionForm>
                             </div>
                         </li>

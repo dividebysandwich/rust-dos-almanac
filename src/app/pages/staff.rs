@@ -1,7 +1,7 @@
 use super::game::Field;
 use super::home::{GameList, urlencode};
 use super::images::Waiting;
-use crate::app::components::{ActionError, Dialog, ErrorLine, GamepadMapping, LaunchView, Light, SettingChips, Window, date, error_text};
+use crate::app::components::{ActionError, ConfirmButton, Dialog, ErrorLine, GamepadMapping, LaunchView, Light, SettingChips, Window, date, error_text};
 use crate::app::fns::*;
 use crate::app::use_session;
 use crate::model::{ModReport, Role};
@@ -109,9 +109,10 @@ pub fn ModerationPage() -> impl IntoView {
                                             <ActionForm action=hide_src attr:class="form danger-zone">
                                                 <input type="hidden" name="source" value=source() />
                                                 <p>"Hide every anonymous report, game, version and picture from this source:"</p>
-                                                <button type="submit" class="btn">
-                                                    "Hide all from source"
-                                                </button>
+                                                <ConfirmButton
+                                                    label="Hide all from source"
+                                                    question=format!("Hide every anonymous report, game, version and picture from source {}? Each has to be brought back one by one.", source().chars().take(8).collect::<String>())
+                                                />
                                             </ActionForm>
                                         }
                                     })}
@@ -221,9 +222,10 @@ fn ModRow(item: ModReport, hide: ServerAction<SetReportHidden>) -> impl IntoView
                 <ActionForm action=hide attr:class="inline">
                     <input type="hidden" name="id" value=r.id.to_string() />
                     <input type="hidden" name="hidden" value=(!r.hidden).to_string() />
-                    <button type="submit" class="btn small">
-                        {if r.hidden { "Unhide" } else { "Hide" }}
-                    </button>
+                    <ConfirmButton
+                        label=if r.hidden { "Unhide" } else { "Hide" }
+                        question=(!r.hidden).then(|| format!("Hide report #{} from visitors?", r.id))
+                    />
                 </ActionForm>
             </div>
         </li>
@@ -313,28 +315,26 @@ pub fn UsersPage() -> impl IntoView {
                                                     {u.disabled.then(|| view! { <span class="badge">"disabled"</span> })}
                                                     <span class="muted">{format!(" since {}", date(u.created_at))}</span>
                                                     <div class="staff-bar">
-                                                        <button
-                                                            class="btn small"
-                                                            on:click=move |_| {
+                                                        <ConfirmButton
+                                                            label=format!("Make {}", other.as_str())
+                                                            question=format!("Make {} {} {}?", u.username, if other == Role::Admin { "an" } else { "a" }, other.as_str())
+                                                            on_yes=Callback::new(move |()| {
                                                                 update.dispatch(UpdateUser { id, role: Some(other), disabled: None, password: None });
-                                                            }
-                                                        >
-                                                            {format!("Make {}", other.as_str())}
-                                                        </button>
-                                                        <button
-                                                            class="btn small"
-                                                            on:click=move |_| {
+                                                            })
+                                                        />
+                                                        <ConfirmButton
+                                                            label=if u.disabled { "Enable" } else { "Disable" }
+                                                            question=(!u.disabled).then(|| format!("Disable the account {}? Whoever uses it is logged out at once.", u.username))
+                                                            on_yes=Callback::new(move |()| {
                                                                 update.dispatch(UpdateUser { id, role: None, disabled: Some(!u.disabled), password: None });
-                                                            }
-                                                        >
-                                                            {if u.disabled { "Enable" } else { "Disable" }}
-                                                        </button>
+                                                            })
+                                                        />
                                                         <details class="edit">
-                                                            <summary class="btn small">"Password"</summary>
+                                                            <summary class="btn small is-staff">"Password"</summary>
                                                             <ActionForm action=update attr:class="form">
                                                                 <input type="hidden" name="id" value=id.to_string() />
                                                                 <Field label="New password" name="password" kind="password" required=true />
-                                                                <button type="submit" class="btn is-default">
+                                                                <button type="submit" class="btn is-default is-staff">
                                                                     "Set"
                                                                 </button>
                                                             </ActionForm>
@@ -367,7 +367,7 @@ pub fn UsersPage() -> impl IntoView {
                     </div>
                     <ActionError action=create />
                     <p class="form-buttons">
-                        <button type="submit" class="btn is-default">
+                        <button type="submit" class="btn is-default is-staff">
                             "Create"
                         </button>
                     </p>

@@ -297,7 +297,7 @@ pub fn EditReportPage() -> impl IntoView {
                                     <ReportFields game=g.clone() version=r.version_id existing=Some(r.clone()) />
                                     <ActionError action=edit />
                                     <p class="form-buttons">
-                                        <button type="submit" class="btn is-default">
+                                        <button type="submit" class="btn is-default is-staff">
                                             "Save"
                                         </button>
                                         <A href=back attr:class="btn">

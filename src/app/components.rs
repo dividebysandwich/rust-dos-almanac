@@ -24,6 +24,114 @@ pub fn Dialog(#[prop(into)] title: Signal<String>, #[prop(optional, into)] class
     }
 }
 
+/// A staff button that asks first. It submits the form it is in or, given
+/// `on_yes`, runs that instead. Without a `question` it acts at once, for
+/// buttons that only sometimes do harm, as Hide and Unhide.
+#[component]
+pub fn ConfirmButton(
+    #[prop(into)] label: String,
+    #[prop(into)] question: Option<String>,
+    #[prop(optional, into)] on_yes: Option<Callback<()>>,
+) -> impl IntoView {
+    let asking = RwSignal::new(false);
+    let button = NodeRef::<leptos::html::Button>::new();
+    let form = move || button.get_untracked().and_then(|b| b.form());
+    let act = move || match on_yes {
+        Some(f) => f.run(()),
+        // Not through the button, whose click would ask again.
+        None => {
+            if let Some(form) = form() {
+                let _ = form.request_submit();
+            }
+        }
+    };
+    let asks = question.is_some();
+    let on_click = move |ev: leptos::ev::MouseEvent| {
+        if asks {
+            ev.prevent_default();
+            // No point in asking about a form that can't be sent yet.
+            if form().is_none_or(|f| f.report_validity()) {
+                asking.set(true);
+            }
+        } else if on_yes.is_some() {
+            act();
+        }
+    };
+    view! {
+        <button type=if on_yes.is_some() { "button" } else { "submit" } class="btn small is-staff" node_ref=button on:click=on_click>
+            {label.clone()}
+        </button>
+        {move || asking.get().then(|| question.clone()).flatten().map(|q| view! { <Confirm question=q yes=label.clone() asking on_yes=Callback::new(move |()| act()) /> })}
+    }
+}
+
+/// Turbo Vision's message box: a modal question, with the cautious answer
+/// as the default. Y and N answer it, and Esc is No.
+#[component]
+fn Confirm(question: String, yes: String, asking: RwSignal<bool>, on_yes: Callback<()>) -> impl IntoView {
+    let dialog = NodeRef::<leptos::html::Dialog>::new();
+    let no = NodeRef::<leptos::html::Button>::new();
+    Effect::new(move |_| {
+        if let Some(d) = dialog.get()
+            && !d.open()
+        {
+            let _ = d.show_modal();
+            if let Some(no) = no.get_untracked() {
+                let _ = no.focus();
+            }
+        }
+    });
+    // Closing puts the focus back on the button that asked, so it comes
+    // before the dialog leaves the page.
+    let answer = move |agreed: bool| {
+        if let Some(d) = dialog.get_untracked() {
+            d.close();
+        }
+        asking.set(false);
+        if agreed {
+            on_yes.run(());
+        }
+    };
+    let on_key = move |ev: leptos::ev::KeyboardEvent| {
+        if ev.ctrl_key() || ev.alt_key() || ev.meta_key() || ev.repeat() {
+            return;
+        }
+        let agreed = match ev.key().as_str() {
+            "y" | "Y" => true,
+            "n" | "N" => false,
+            _ => return,
+        };
+        ev.prevent_default();
+        answer(agreed);
+    };
+    view! {
+        <dialog
+            class="win dialog is-active confirm"
+            role="alertdialog"
+            aria-labelledby="confirm-title"
+            aria-describedby="confirm-text"
+            node_ref=dialog
+            on:keydown=on_key
+            on:close=move |_| asking.set(false)
+        >
+            <h2 id="confirm-title" class="win-title">"Confirm"</h2>
+            <div class="win-body">
+                <p id="confirm-text">{question}</p>
+                <p class="form-buttons">
+                    <button type="button" class="btn is-staff" title=yes on:click=move |_| answer(true)>
+                        <span class="hk">"Y"</span>
+                        "es"
+                    </button>
+                    <button type="button" class="btn is-default" node_ref=no on:click=move |_| answer(false)>
+                        <span class="hk">"N"</span>
+                        "o"
+                    </button>
+                </p>
+            </div>
+        </dialog>
+    }
+}
+
 /// One stoplight lamp, with its meaning spelled out for screen readers
 /// and for anyone who can't tell the colours apart.
 #[component]

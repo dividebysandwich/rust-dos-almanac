@@ -5,8 +5,8 @@ use crate::server::entities::{game, game_version, report, version_archive, versi
 use crate::server::error::{Error, Result};
 use crate::server::state::AppState;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
-    QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Select, Set, TransactionTrait,
 };
 use std::collections::HashMap;
 
@@ -191,7 +191,7 @@ async fn summaries(db: &DatabaseConnection, actor: &Actor, games: Vec<game::Mode
 /// Games whose name, slug or aliases contain every word of `q`; the most
 /// recently changed ones when `q` is empty. With a platform filter, only
 /// games with a visible version of those platforms.
-pub async fn search(db: &DatabaseConnection, actor: &Actor, q: &str, platform: PlatformFilter, page: u64) -> Result<Vec<GameSummary>> {
+fn matching(actor: &Actor, q: &str, platform: PlatformFilter) -> Select<game::Entity> {
     let key = search_key(q);
     let mut query = game::Entity::find();
     if !actor.is_staff() {
@@ -210,8 +210,24 @@ pub async fn search(db: &DatabaseConnection, actor: &Actor, q: &str, platform: P
         query = query.filter(game::Column::SearchText.contains(word));
     }
     query = if key.is_empty() { query.order_by_desc(game::Column::UpdatedAt) } else { query.order_by_asc(game::Column::Name) };
-    let games = query.limit(PAGE_SIZE).offset(page.min(10_000) * PAGE_SIZE).all(db).await?;
+    // Ties in a fixed order, so no game is on two pages or on none.
+    query.order_by_asc(game::Column::Id)
+}
+
+/// A page of the `matching` games, counted from 0; empty past the last one.
+pub async fn search(db: &DatabaseConnection, actor: &Actor, q: &str, platform: PlatformFilter, page: u64) -> Result<Vec<GameSummary>> {
+    let games = matching(actor, q, platform).limit(PAGE_SIZE).offset(page.min(10_000) * PAGE_SIZE).all(db).await?;
     summaries(db, actor, games).await
+}
+
+/// `search` for the web UI: pages count from 1, and one past the end gives
+/// the last.
+pub async fn search_page(db: &DatabaseConnection, actor: &Actor, q: &str, platform: PlatformFilter, page: u64) -> Result<GamePage> {
+    let total = matching(actor, q, platform).count(db).await?;
+    let pages = total.div_ceil(PAGE_SIZE).max(1);
+    let page = page.clamp(1, pages);
+    let games = matching(actor, q, platform).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE).all(db).await?;
+    Ok(GamePage { games: summaries(db, actor, games).await?, total, page, pages })
 }
 
 pub async fn hidden_games(db: &DatabaseConnection, actor: &Actor) -> Result<Vec<GameSummary>> {

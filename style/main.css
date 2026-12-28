@@ -231,6 +231,21 @@ fieldset { border: 0; min-width: 0; }
 }
 .form-buttons { justify-content: center; padding-top: 1em; }
 .pager:empty { display: none; }
+nav.pager { justify-content: center; }
+.pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 1em 2ch; }
+.page-jump { display: flex; align-items: center; gap: 1ch; white-space: nowrap; }
+.page-jump .input { width: 8ch; appearance: textfield; -moz-appearance: textfield; }
+.page-jump .input::-webkit-inner-spin-button, .page-jump .input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+/* The page being shown: a button held down. */
+.btn.is-current { background: var(--cyan); box-shadow: none; }
+/* Nowhere to go: the first page's Previous, the last one's Next. */
+.btn.is-off, .btn.is-off:hover, .btn.is-off:active {
+  background: var(--dgray);
+  color: var(--black);
+  box-shadow: none;
+  transform: none;
+  cursor: default;
+}
 
 
 /* ─── Desktop layout ────────────────────────────────────────────────── */

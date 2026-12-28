@@ -1,6 +1,6 @@
 use crate::app::components::{Counts, ErrorLine, Light, PlatformBadge, StopLight, Window, date, error_text};
 use crate::app::fns::search_games;
-use crate::model::{GameSummary, PlatformFilter};
+use crate::model::{GamePage, GameSummary, PlatformFilter};
 use leptos::prelude::*;
 use leptos_meta::Title;
 use leptos_router::components::A;
@@ -15,7 +15,7 @@ const SEARCH_DELAY: Duration = Duration::from_millis(250);
 pub fn HomePage() -> impl IntoView {
     let query = use_query_map();
     let q = move || query.read().get("q").unwrap_or_default();
-    let page = move || query.read().get("page").and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+    let page = move || query.read().get("page").and_then(|p| p.parse::<u64>().ok()).unwrap_or(1).max(1);
     let platform = move || query.read().get("platform").and_then(|p| PlatformFilter::parse(&p)).unwrap_or_default();
     let results = Resource::new(move || (q(), platform(), page()), |(q, f, p)| search_games(q, f, p));
     let pending = RwSignal::new(false);
@@ -32,7 +32,7 @@ pub fn HomePage() -> impl IntoView {
         let text = text.trim().to_string();
         sent.set_value(Some(text.clone()));
         let f = filter.get_untracked().and_then(|el| PlatformFilter::parse(&el.value())).unwrap_or_default();
-        navigate(&search_href(&text, f, 0), NavigateOptions { replace: true, scroll: false, ..Default::default() });
+        navigate(&search_href(&text, f, 1), NavigateOptions { replace: true, scroll: false, ..Default::default() });
     };
     let cancel = move || {
         if let Some(t) = timer.get_value() {
@@ -134,7 +134,7 @@ pub fn HomePage() -> impl IntoView {
             </Window>
         </div>
         // Only before a search, so it doesn't push what was searched for down.
-        <Show when=move || q().is_empty() && page() == 0 && platform() == PlatformFilter::All>
+        <Show when=move || q().is_empty() && page() == 1 && platform() == PlatformFilter::All>
             <ShareWindow />
         </Show>
         <Window
@@ -153,7 +153,7 @@ pub fn HomePage() -> impl IntoView {
             <Transition fallback=|| view! { <p class="muted">"Loading…"</p> } set_pending=pending>
                 {move || Suspend::new(async move {
                     match results.await {
-                        Ok(games) if games.is_empty() => {
+                        Ok(found) if found.games.is_empty() => {
                             view! {
                                 <p class="sr-only" role="status">"No games found"</p>
                                 <p class="empty">
@@ -163,13 +163,16 @@ pub fn HomePage() -> impl IntoView {
                             }
                                 .into_any()
                         }
-                        Ok(games) => {
-                            let full = games.len() as u64 >= 50;
-                            let count = if full { "50 or more games".to_string() } else { format!("{} game{}", games.len(), if games.len() == 1 { "" } else { "s" }) };
+                        Ok(GamePage { games, total, page, pages }) => {
+                            let mut count = format!("{total} game{}", if total == 1 { "" } else { "s" });
+                            if pages > 1 {
+                                count.push_str(&format!(", page {page} of {pages}"));
+                            }
                             view! {
                                 <p class="sr-only" role="status">{count}</p>
+                                <Pager id="page-top" label="Pages, above the list" q=q() platform=platform() page pages />
                                 <GameList games />
-                                <Pager q=q() platform=platform() page=page() more=full />
+                                <Pager id="page-bottom" label="Pages, below the list" q=q() platform=platform() page pages />
                             }
                                 .into_any()
                         }
@@ -210,20 +213,112 @@ fn ShareWindow() -> impl IntoView {
     }
 }
 
-#[component]
-fn Pager(q: String, platform: PlatformFilter, page: u64, more: bool) -> impl IntoView {
-    let link = move |p: u64| search_href(&q, platform, p);
-    let prev = (page > 0).then(|| link(page - 1));
-    let next = more.then(|| link(page + 1));
-    view! {
-        <p class="pager">
-            {prev.map(|h| view! { <A href=h attr:class="btn">"◄ Previous"</A> })}
-            {next.map(|h| view! { <A href=h attr:class="btn">"Next ►"</A> })}
-        </p>
+/// How many pages are linked on each side of the current one.
+const PAGES_AROUND: u64 = 2;
+
+/// The page numbers to show: the first, the last and those around `page`.
+/// `None` stands for the pages left out between two of them.
+fn page_numbers(page: u64, pages: u64) -> Vec<Option<u64>> {
+    let mut out = Vec::new();
+    let mut last = 0;
+    for p in (1..=pages).filter(|p| *p == 1 || *p == pages || p.abs_diff(page) <= PAGES_AROUND) {
+        match p - last {
+            1 => {}
+            // The dots would take the place of a single page.
+            2 => out.push(Some(p - 1)),
+            _ => out.push(None),
+        }
+        out.push(Some(p));
+        last = p;
     }
+    out
 }
 
-/// The front page's address for a search.
+/// Links to the other pages of a search, and a box to type a page's number
+/// in. Nothing when there is only one page. It is above the list and below
+/// it: `id` is the box's and `label` names the pager, each its own.
+#[component]
+fn Pager(id: &'static str, label: &'static str, q: String, platform: PlatformFilter, page: u64, pages: u64) -> impl IntoView {
+    if pages <= 1 {
+        return ().into_any();
+    }
+    // Not the router's `A`, which looks at the path only and so would mark
+    // every page as the current one.
+    let step = |text: &'static str, to: Option<u64>| match to {
+        Some(p) => view! { <a href=search_href(&q, platform, p) class="btn">{text}</a> }.into_any(),
+        None => view! { <span class="btn is-off" aria-hidden="true">{text}</span> }.into_any(),
+    };
+    let prev = step("◄ Previous", (page > 1).then(|| page - 1));
+    let next = step("Next ►", (page < pages).then(|| page + 1));
+    let numbers = page_numbers(page, pages)
+        .into_iter()
+        .map(|n| match n {
+            None => view! { <li class="page-gap">"..."</li> }.into_any(),
+            Some(p) => {
+                let current = (p == page).then_some("page");
+                view! {
+                    <li>
+                        <a
+                            href=search_href(&q, platform, p)
+                            class=if p == page { "btn small is-current" } else { "btn small" }
+                            aria-label=format!("Page {p}")
+                            aria-current=current
+                        >
+                            {p}
+                        </a>
+                    </li>
+                }
+                    .into_any()
+            }
+        })
+        .collect_view();
+    // The form works without scripts too; with them, it doesn't reload.
+    let navigate = use_navigate();
+    let input = NodeRef::<leptos::html::Input>::new();
+    let on_submit = {
+        let q = q.clone();
+        move |ev: leptos::ev::SubmitEvent| {
+            ev.prevent_default();
+            if let Some(el) = input.get()
+                && let Ok(p) = el.value().trim().parse::<u64>()
+            {
+                // The box outlives the page change; don't leave an old number.
+                el.set_value("");
+                navigate(&search_href(&q, platform, p.clamp(1, pages)), NavigateOptions::default());
+            }
+        }
+    };
+    view! {
+        <nav class="pager" aria-label=label>
+            {prev}
+            <ol class="pages" role="list">{numbers}</ol>
+            {next}
+            <form method="get" action="/" class="page-jump" on:submit=on_submit>
+                {(!q.is_empty()).then(|| view! { <input type="hidden" name="q" value=q.clone() /> })}
+                {(platform != PlatformFilter::All).then(|| view! { <input type="hidden" name="platform" value=platform.as_str() /> })}
+                <label for=id>"Go to page"</label>
+                <input
+                    id=id
+                    name="page"
+                    class="input"
+                    type="number"
+                    min="1"
+                    max=pages
+                    required
+                    autocomplete="off"
+                    node_ref=input
+                />
+                <span>{format!("of {pages}")}</span>
+                <button class="btn small" type="submit">
+                    "Go"
+                </button>
+            </form>
+        </nav>
+    }
+        .into_any()
+}
+
+/// The front page's address for a search; pages count from 1.
 fn search_href(q: &str, platform: PlatformFilter, page: u64) -> String {
     let mut parts = Vec::new();
     if !q.is_empty() {
@@ -232,7 +327,7 @@ fn search_href(q: &str, platform: PlatformFilter, page: u64) -> String {
     if platform != PlatformFilter::All {
         parts.push(format!("platform={}", platform.as_str()));
     }
-    if page > 0 {
+    if page > 1 {
         parts.push(format!("page={page}"));
     }
     if parts.is_empty() { "/".into() } else { format!("/?{}", parts.join("&")) }
@@ -300,5 +395,32 @@ pub fn GameList(games: Vec<GameSummary>) -> impl IntoView {
                     .collect_view()}
             </tbody>
         </table>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(page: u64, pages: u64) -> String {
+        page_numbers(page, pages).iter().map(|n| n.map_or("...".into(), |p| p.to_string())).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn page_numbers_leave_out_far_pages() {
+        assert_eq!(shown(1, 1), "1");
+        assert_eq!(shown(2, 3), "1 2 3");
+        assert_eq!(shown(1, 20), "1 2 3 ... 20");
+        assert_eq!(shown(10, 20), "1 ... 8 9 10 11 12 ... 20");
+        assert_eq!(shown(20, 20), "1 ... 18 19 20");
+        // Never dots for a single page.
+        assert_eq!(shown(5, 9), "1 2 3 4 5 6 7 8 9");
+        assert_eq!(shown(6, 11), "1 ... 4 5 6 7 8 ... 11");
+    }
+
+    #[test]
+    fn the_first_page_has_no_number_in_its_address() {
+        assert_eq!(search_href("", PlatformFilter::All, 1), "/");
+        assert_eq!(search_href("a b", PlatformFilter::Dos, 3), "/?q=a+b&platform=dos&page=3");
     }
 }

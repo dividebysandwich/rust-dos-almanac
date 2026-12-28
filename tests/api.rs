@@ -1682,3 +1682,52 @@ async fn statistics() {
         before = after;
     }
 }
+
+/// The front page links the pages of its list, and a page past the end is
+/// the last one.
+#[tokio::test]
+async fn the_game_list_has_numbered_pages() {
+    use rust_dos_almanac::server::entities::game;
+    use sea_orm::{EntityTrait, Set};
+    let (c, state) = Client::new().await;
+    let games = (1..=120).map(|n| game::ActiveModel {
+        slug: Set(format!("game-{n}")),
+        name: Set(format!("Game {n}")),
+        aliases: Set(String::new()),
+        search_text: Set(format!("game {n}")),
+        hidden: Set(false),
+        created_at: Set(1),
+        updated_at: Set(1),
+        ..Default::default()
+    });
+    game::Entity::insert_many(games).exec(&state.db).await.unwrap();
+
+    // All changed at the same time, yet each is on one page only.
+    let mut seen = std::collections::HashSet::new();
+    for (page, len) in [(0, 50), (1, 50), (2, 20), (3, 0)] {
+        let (_, list) = c.get(&format!("/api/v1/games?page={page}")).await;
+        let list = list.as_array().unwrap();
+        assert_eq!(list.len(), len);
+        seen.extend(list.iter().map(|g| g["slug"].as_str().unwrap().to_string()));
+    }
+    assert_eq!(seen.len(), 120);
+
+    for (uri, status) in [
+        ("/", "120 games, page 1 of 3"),
+        ("/?page=2", "120 games, page 2 of 3"),
+        ("/?page=99", "120 games, page 3 of 3"),
+        ("/?q=game&page=3", "120 games, page 3 of 3"),
+    ] {
+        let (s, page) = c.get(uri).await;
+        let page = page.as_str().unwrap();
+        assert_eq!(s, StatusCode::OK);
+        assert!(page.contains(status), "{status} on {uri}");
+        assert!(page.contains("aria-label=\"Page 2\""), "{uri}");
+        // One pager above the list and one below it.
+        assert_eq!(page.matches("btn small is-current").count(), 2, "{uri}");
+        let at = |text: &str| page.find(text).unwrap_or_else(|| panic!("no {text} on {uri}"));
+        assert!(at("id=\"page-top\"") < at("<table") && at("<table") < at("id=\"page-bottom\""), "{uri}");
+    }
+    let (_, page) = c.get("/?q=game+120").await;
+    assert!(!page.as_str().unwrap().contains("Go to page"), "one page needs no pager");
+}

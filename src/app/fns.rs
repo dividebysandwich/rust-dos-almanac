@@ -116,9 +116,9 @@ pub async fn logout() -> Result<(), ServerFnError> {
 }
 
 #[server(prefix = "/_sfn")]
-pub async fn search_games(q: String, platform: PlatformFilter, page: u64) -> Result<Vec<GameSummary>, ServerFnError> {
+pub async fn search_games(q: String, platform: PlatformFilter, page: u64) -> Result<GamePage, ServerFnError> {
     let (state, actor) = ctx().await?;
-    Ok(games::search(&state.db, &actor, &q, platform, page).await?)
+    Ok(games::search_page(&state.db, &actor, &q, platform, page).await?)
 }
 
 #[server(prefix = "/_sfn")]

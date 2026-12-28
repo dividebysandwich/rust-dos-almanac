@@ -336,6 +336,18 @@ pub struct GameSummary {
     pub updated_at: i64,
 }
 
+/// One page of the front page's game list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GamePage {
+    pub games: Vec<GameSummary>,
+    /// How many games match on all pages together.
+    pub total: u64,
+    /// Which page this is, from 1: the last one if a later one was asked for.
+    pub page: u64,
+    /// How many pages there are, at least 1.
+    pub pages: u64,
+}
+
 /// The largest picture file taken, in bytes.
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 

@@ -3,3 +3,6 @@
 *.db-shm
 *.db-wal
 /images/
+
+# Pictures fetched for the live site (.claude/skills/almanac-game-images); not ours to publish in git
+/game-images/

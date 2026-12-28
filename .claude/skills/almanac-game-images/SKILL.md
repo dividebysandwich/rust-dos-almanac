@@ -53,7 +53,11 @@ a temporary folder. Needs python3 with `requests` and `Pillow`; upload.py needs 
   (1998 / 2024), Space Empires II (LaunchBox has the board game's box).
 - LaunchBox puts a year in some names, "Delta Force (1998)"; match.py knows that.
 - Titles differ: EcoQuest 2 is "Lost Secret of the Rainforest", Rockman KSC is the
-  Korean Mega Man Legends for PC.
+  Korean Mega Man Legends for PC, Risk (win16) is "The Computer Edition of Risk", APBA
+  Baseball is "APBA presents: Baseball for Windows". match.py misses these: search the
+  dump for a part of the name.
+- LaunchBox's "Box - Front" can be a title screen (Comet Busters!) or a budget
+  re-release (Theme Park World): look, and pick another cover by URL.
 - Shareware often had no box. Screenshots alone are fine.
 - Nothing usable found in December 2026 for: nfl-football (Konami, win16), air-command
   (1996), taran-im-abenteuerland (win16), bugfixed.

@@ -35,6 +35,8 @@
   --white: #ffffff;
   /* Not one of the 16: from the VGA's 256-colour palette, for staff only. */
   --orange: #ff7d00;
+  /* Nor this: cyan a shade lighter, for every other row of the game list. */
+  --cyan-alt: #00bcbc;
 
   --shadow: rgba(0, 0, 0, 0.62);
   color-scheme: dark;
@@ -382,6 +384,8 @@ nav.pager { justify-content: center; }
   white-space: nowrap;
 }
 .list td { padding: 0 1ch; vertical-align: top; }
+/* Every other game a shade lighter; before the hover colour, which wins. */
+.games tbody tr:nth-child(even) { background: var(--cyan-alt); }
 .list tbody tr:hover, .list tbody tr:focus-within { background: var(--green); }
 .list a { color: var(--black); text-decoration: none; }
 .list a:hover, .list a:focus-visible { color: var(--white); }
@@ -658,8 +662,10 @@ select.input option { background: var(--cyan); color: var(--black); }
 .gallery li { display: grid; gap: 1em; align-content: start; min-width: 0; }
 .gallery .shot { aspect-ratio: 4 / 3; }
 
-/* The list's small box shots: three rows high at most. */
+/* The list's small box shots: three rows high at most. Games without one
+ * get rows as high. */
 .list .box-col { width: 1px; padding: 0; }
+.games td { height: 3em; }
 .box-col img { display: block; max-width: 8ch; max-height: 3em; }
 
 input[type="file"] { width: 100%; min-width: 0; height: 1em; line-height: 1; }
@@ -681,6 +687,7 @@ input[type="file"]:focus-visible::file-selector-button { color: var(--white); }
 @container desk (max-width: 80ch) {
   .gallery { grid-template-columns: repeat(auto-fill, minmax(min(16ch, 100%), 1fr)); }
   .games .box-col { float: right; width: auto; }
+  .games td { height: auto; }
   .games .box-col:empty { display: none; }
   .games tr { display: flow-root; }
 }

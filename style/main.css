@@ -306,6 +306,17 @@ fieldset { border: 0; min-width: 0; }
 /* ─── Stoplight ─────────────────────────────────────────────────────── */
 
 .lamp-wrap { white-space: nowrap; }
+/* A lamp fills a row and two columns; the black edge sets it off from any
+   window colour. The bottom margin drops it below the text's baseline. */
+.lamp {
+  display: inline-block;
+  width: calc(var(--px) * 14);
+  height: calc(var(--px) * 14);
+  margin: 0 calc(var(--px) * 2) calc(var(--px) * -3) 0;
+  border: calc(var(--px) * 2) solid var(--black);
+  background: currentColor;
+  forced-color-adjust: none;
+}
 .light-green { color: var(--lgreen); }
 .light-yellow { color: var(--yellow); }
 .light-red { color: var(--lred); }
@@ -317,11 +328,8 @@ fieldset { border: 0; min-width: 0; }
 .c-green { color: var(--lgreen); }
 .c-yellow { color: var(--yellow); }
 .c-red { color: var(--lred); }
-/* On cyan list boxes the bright lamps would wash out. */
-.list .light-green, .list .c-green { color: var(--green); }
-.list .light-yellow, .list .c-yellow { color: var(--brown); }
-.list .light-red, .list .c-red { color: var(--red); }
-.list .light-none { color: var(--dgray); }
+/* On cyan list boxes coloured numbers would wash out; the lamps carry the colour. */
+.list .c-green, .list .c-yellow, .list .c-red { color: inherit; }
 
 .badge {
   display: inline-block;
@@ -359,7 +367,7 @@ fieldset { border: 0; min-width: 0; }
 .list .key, .chips .key { color: var(--blue); }
 .list .val { color: var(--black); }
 .list tr.is-hidden { color: var(--dgray); }
-.list .lamp-col { width: 3ch; }
+.list .lamp-col { width: 4ch; }
 .games .name { width: 40%; }
 .hash { overflow-wrap: anywhere; }
 .scroll-x { overflow-x: auto; max-width: 100%; }
@@ -394,13 +402,10 @@ fieldset { border: 0; min-width: 0; }
 .vlist li { display: flex; align-items: baseline; justify-content: space-between; gap: 0 1ch; padding: 0 1ch; min-width: 0; }
 .vlist li.is-sel { background: var(--green); }
 .vlist li.is-sel a { color: var(--white); }
-.vlist a { text-decoration: none; color: var(--black); flex: 1; min-width: 0; overflow-wrap: anywhere; padding-left: 2ch; text-indent: -2ch; }
+.vlist a { text-decoration: none; color: var(--black); flex: 1; min-width: 0; overflow-wrap: anywhere; padding-left: 3ch; text-indent: -3ch; }
 .vlist li > .badge { flex: none; margin-left: 0; }
 .vlist li.is-hidden { color: var(--dgray); }
 .vlist .muted { color: var(--blue); }
-.vlist .light-green { color: var(--green); }
-.vlist .light-yellow { color: var(--brown); }
-.vlist .light-red { color: var(--red); }
 
 .source { color: var(--lcyan); }
 .source.blessed { color: var(--yellow); }
@@ -534,9 +539,6 @@ select.input option { background: var(--cyan); color: var(--black); }
 .check > span::before { content: "[ ] "; white-space: pre; }
 .check input:checked + span::before { content: "[X] "; }
 .radio input:focus-visible + span, .check input:focus-visible + span { color: var(--white); }
-.stoplight .light-green { color: var(--green); }
-.stoplight .light-yellow { color: var(--brown); }
-.stoplight .light-red { color: var(--red); }
 
 .settings-grid { display: grid; gap: 2em 4ch; }
 @container form (min-width: 120ch) {

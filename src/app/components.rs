@@ -29,14 +29,12 @@ pub fn Dialog(#[prop(into)] title: Signal<String>, #[prop(optional, into)] class
 #[component]
 pub fn Light(rating: Option<Rating>, #[prop(optional)] label: bool) -> impl IntoView {
     let (class, text) = match rating {
-        Some(r) => (format!("light light-{}", r.as_str()), r.label()),
-        None => ("light light-none".to_string(), "No reports yet"),
+        Some(r) => (format!("lamp light-{}", r.as_str()), r.label()),
+        None => ("lamp light-none".to_string(), "No reports yet"),
     };
     view! {
         <span class="lamp-wrap" title=text>
-            <span class=class aria-hidden="true">
-                "■"
-            </span>
+            <span class=class aria-hidden="true"></span>
             {if label { view! { <span class="lamp-text">{text}</span> }.into_any() } else { view! { <span class="sr-only">{text}</span> }.into_any() }}
         </span>
     }
@@ -93,15 +91,18 @@ pub fn Counts(summary: RatingSummary) -> impl IntoView {
     view! {
         <span class="counts" aria-label="Reports by rating">
             <span class="c-green" title="Runs great">
-                "■ "
+                <span class="lamp light-green" aria-hidden="true"></span>
+                " "
                 {summary.green}
             </span>
             <span class="c-yellow" title="Playable">
-                "■ "
+                <span class="lamp light-yellow" aria-hidden="true"></span>
+                " "
                 {summary.yellow}
             </span>
             <span class="c-red" title="Not playable">
-                "■ "
+                <span class="lamp light-red" aria-hidden="true"></span>
+                " "
                 {summary.red}
             </span>
         </span>

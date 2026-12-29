@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -314,6 +314,7 @@ pub static SETTINGS: &[SettingDef] = &[
             &[("false", "off"), ("no", "off"), ("none", "off"), ("on", "pcx2"), ("true", "pcx2"), ("yes", "pcx2")],
         ),
     },
+    SettingDef { section: "emulator", key: "reelmagic", label: "ReelMagic", domain: Domain::Bool },
     SettingDef {
         section: "emulator",
         key: "composite",
@@ -782,7 +783,7 @@ mod tests {
                     ("dos_high", "true"), ("dos_version", "7.10"), ("builtin_windows", "auto"), ("windows_version", "98se"),
                     ("windows_color_depth", "16"), ("windows_resolution", "800x600"), ("windows_locale", "en-US"), ("windows_shims", "none"), ("window_timers", "win98"),
                     ("voodoo", "false"),
-                    ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("composite", "auto"),
+                    ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("reelmagic", "false"), ("composite", "auto"),
                     ("monochrome", "off"), ("hard_disk_speed", "fast"), ("floppy_disk_speed", "fast"), ("fps_cap", "auto"),
                     ("renderer", "auto"), ("cd_pregap", "zeros"), ("cd_speed", "max"),
                 ],
@@ -802,7 +803,7 @@ mod tests {
             .map(|(section, keys)| (section.to_string(), keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
             .collect();
         let out = normalize_all(&input).unwrap();
-        assert_eq!(out.len(), 47, "Rust-DOS's KEYS has 47");
+        assert_eq!(out.len(), 48, "Rust-DOS's KEYS has 48");
         for (section, keys) in sent {
             for (key, value) in *keys {
                 assert!(out.iter().any(|(s, k, v)| s == section && k == key && v == value), "{section}.{key}={value}");
@@ -939,6 +940,7 @@ mod tests {
         ("emulator", "voodoo_model", &["voodoo1", "voodoo", "1", "voodoo2", "2"]),
         ("emulator", "voodoo_memory", &["4", "4mb", "8", "8mb", "12", "12mb"]),
         ("emulator", "powervr", &["off", "false", "no", "none", "pcx1", "pcx2", "on", "true", "yes"]),
+        ("emulator", "reelmagic", BOOL),
         ("emulator", "composite", &["auto", "on", "true", "yes", "1", "off", "false", "no", "0"]),
         ("emulator", "monochrome", &["off", "white", "amber", "green"]),
         ("emulator", "hard_disk_speed", &["maximum", "fast", "medium", "slow"]),
@@ -978,7 +980,7 @@ mod tests {
     /// taken here, so a report from any setup Rust-DOS runs is accepted.
     #[test]
     fn takes_every_value_rust_dos_takes() {
-        assert_eq!(RUST_DOS_TAKES.len(), 47, "Rust-DOS's KEYS has 47");
+        assert_eq!(RUST_DOS_TAKES.len(), 48, "Rust-DOS's KEYS has 48");
         assert_eq!(RUST_DOS_TAKES.len(), SETTINGS.len());
         for def in SETTINGS {
             assert!(RUST_DOS_TAKES.iter().any(|(s, k, _)| *s == def.section && *k == def.key), "{} isn't in RUST_DOS_TAKES", def.id());

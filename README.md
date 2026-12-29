@@ -78,7 +78,7 @@ stops with an error if the database lacks an earlier migration.
 
 | Method & path | Who | |
 |---|---|---|
-| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`, 10 `cd_speed`, 11 `win32=auto`, 12 the Windows settings' new names and `windows_shims`, 13 `window_timers`) |
+| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`, 10 `cd_speed`, 11 `win32=auto`, 12 the Windows settings' new names and `windows_shims`, 13 `window_timers`, 14 `reelmagic`) |
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
@@ -367,6 +367,11 @@ that paces itself by its reads, such as a Windows 3.1 title whose opening
 shows each picture while it reads the next from the disc, and flashes past
 at `max`. The form offers `max` and every speed, and when reports tie, the
 speed nearest the median wins, as for other numbers.
+
+`emulator.reelmagic` puts Sigma Designs' ReelMagic in the machine
+(rust-dos#5670), the MPEG-1 card for DOS games that came in a version for
+it, such as Return to Zork and The Horde: `true`, or `false`, Rust-DOS's
+default. The usual versions of these games don't use the card.
 
 Rust-DOS sends those of its almanac keys (`KEYS` in
 `rust-dos/src/almanac.rs`) that were chosen with each report, and the

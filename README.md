@@ -13,9 +13,11 @@ rust-dos.com's Turbo Vision desktop, and a JSON API Rust-DOS can query.
 - A report can hold the player's gamepad mapping for the game. A game has one
   recommended mapping, taken whole from one report.
 - A report can hold the two speeds the player tried the game at. A game's
-  speed range is the medians of the green reports'.
+  speed range is the medians of the green reports', or of the yellow ones'
+  where no green one has a range.
 - A report can say how the player plays the game with a finger on a
-  touchscreen. A game has what most green reports say.
+  touchscreen. A game has what most green reports say, or most yellow ones
+  where no green one says anything.
 - Games have a box shot and screenshots. Anyone can upload them; one from
   somebody who isn't staff shows once a moderator has approved it.
 - A statistics page (`/stats`) shows how many games run well, by platform
@@ -162,17 +164,19 @@ Rust-DOS checks it again, asks the player, and never puts it over a
 
 Its `speed_range` is the blessed report's, else the median minimum and the
 median ideal of the green reports' ranges: of the version's, if it has three
-or more, else of all. Where the count is even, the lower of the middle two
-counts, so each is a speed that somebody played at. It is `null` without any,
-and where the settings recommend another speed than `cycles=auto`. It is a
-field of its own and not in the `ini`, since a Rust-DOS before speed ranges
-can't read `cycles=auto 10000-60000`.
+or more, else of all. Where no green report of the game has a range, the
+yellow ones' count in the same way. Where the count is even, the lower of
+the middle two counts, so each is a speed that somebody played at. It is
+`null` without any, and where the settings recommend another speed than
+`cycles=auto`. It is a field of its own and not in the `ini`, since a
+Rust-DOS before speed ranges can't read `cycles=auto 10000-60000`.
 
 Its `touch` is a blessed report's, chosen among several as the mapping's is.
 Else the green reports for all versions count: whether most of them tap, then
 which pointer and which long press most of those that tap have, where a
-report without a long press counts for leaving it out. Of two that tie, the
-newest counts. It isn't in the `ini`: it goes in a game's profile,
+report without a long press counts for leaving it out. Where no green report
+has touch settings, the yellow ones count in the same way. Of two that tie,
+the newest counts. It isn't in the `ini`: it goes in a game's profile,
 and counts only on a device with a touchscreen.
 
 `POST /games` and `POST /games/{slug}/versions` take a `key` too (a

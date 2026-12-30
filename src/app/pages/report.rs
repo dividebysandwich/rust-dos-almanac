@@ -3,7 +3,7 @@ use crate::app::pages::game::Field;
 use crate::app::fns::{EditReport, SubmitReport, get_game, get_report};
 use crate::app::use_session;
 use crate::model::{GameDetail, Rating, ReportInfo};
-use crate::settings_schema::{Domain, GROUPS, SETTINGS, SettingDef};
+use crate::settings_schema::{Domain, GROUPS, SETTINGS, SettingDef, VESA_MODES_PRESETS};
 use leptos::prelude::*;
 use leptos_meta::Title;
 use leptos_router::components::A;
@@ -219,6 +219,13 @@ fn SettingInput(def: SettingDef, value: String) -> impl IntoView {
             <input id=id.clone() name=name class="input" value=value list="cycles-presets" placeholder="max, auto, 20000" autocomplete="off" />
             <datalist id="cycles-presets">
                 {["max", "auto", "auto 20000", "3000", "8000", "20000", "50000", "100000"].map(|c| view! { <option value=c /> }).collect_view()}
+            </datalist>
+        }
+        .into_any(),
+        (None, Domain::VesaModes) => view! {
+            <input id=id.clone() name=name class="input" value=value list="vesa-modes-presets" placeholder="auto, none, 1920x1080" autocomplete="off" />
+            <datalist id="vesa-modes-presets">
+                {VESA_MODES_PRESETS.iter().map(|c| view! { <option value=*c /> }).collect_view()}
             </datalist>
         }
         .into_any(),

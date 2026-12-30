@@ -391,7 +391,7 @@ nav.pager { justify-content: center; }
 .list a:hover, .list a:focus-visible { color: var(--white); }
 .list .num { text-align: right; }
 .list .key, .chips .key { color: var(--blue); }
-.list .val { color: var(--black); }
+.list .val { color: var(--black); min-width: 14ch; overflow-wrap: anywhere; }
 .list tr.is-hidden { color: var(--dgray); }
 .list .lamp-col { width: 4ch; }
 .games .name { width: 40%; }
@@ -465,7 +465,7 @@ pre.code {
 .source-link { color: var(--lmagenta); text-decoration: none; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 1em 1ch; }
-.chips li { background: var(--cyan); color: var(--black); padding: 0 1ch; white-space: nowrap; }
+.chips li { background: var(--cyan); color: var(--black); padding: 0 1ch; max-width: 100%; overflow-wrap: anywhere; }
 .chips .val { color: var(--black); }
 
 .staff-bar { padding-top: 0; }

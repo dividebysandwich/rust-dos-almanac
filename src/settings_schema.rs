@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 /// Bumped whenever a key or a value domain changes, so clients can notice.
-pub const SCHEMA_VERSION: u32 = 14;
+pub const SCHEMA_VERSION: u32 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
@@ -35,6 +35,11 @@ pub enum Domain {
     /// A CD-ROM drive's speed: `max` (or `maximum`), or 1 to 72 with an
     /// optional `x` ("2x", "2"), stored as "max" or "2x".
     CdSpeed,
+    /// The VESA modes over 1024x768: `auto`, `none`, or up to 16 sizes
+    /// between commas or blanks, each 320x200 to 4096x4096 with an optional
+    /// depth ("1920x1080,1280x720x16"), with `none` first where the sizes
+    /// are the only ones.
+    VesaModes,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +80,7 @@ impl SettingDef {
             Domain::DosVersion => Some(DOS_PRESETS.iter().map(|v| v.to_string()).collect()),
             Domain::Locale(values) => Some(values.iter().map(|v| v.to_string()).collect()),
             Domain::FpsCap => Some(["auto", "off"].into_iter().map(String::from).chain(FPS_CAP_PRESETS.iter().map(|v| v.to_string())).collect()),
+            Domain::VesaModes => Some(VESA_MODES_PRESETS.iter().map(|v| v.to_string()).collect()),
             Domain::CdSpeed => Some(std::iter::once("max".to_string()).chain((1..=MAX_CD_SPEED).map(|n| format!("{n}x"))).collect()),
             Domain::Cycles => None,
         }
@@ -142,6 +148,28 @@ impl SettingDef {
                 let value = value.replace('_', "-");
                 values.iter().find(|v| v.eq_ignore_ascii_case(&value)).map(|v| v.to_string()).ok_or_else(bad)
             }
+            Domain::VesaModes => {
+                let (mut none, mut sizes) = (false, Vec::new());
+                for part in value.split([',', ' ', '\t']).filter(|p| !p.is_empty()) {
+                    match part {
+                        "auto" => {}
+                        "none" => none = true,
+                        _ => {
+                            let size = vesa_size(part).ok_or_else(bad)?;
+                            if !sizes.contains(&size) {
+                                sizes.push(size);
+                            }
+                        }
+                    }
+                }
+                if value.is_empty() || sizes.len() > MAX_VESA_SIZES {
+                    return Err(bad());
+                }
+                if none {
+                    sizes.insert(0, "none".into());
+                }
+                Ok(if sizes.is_empty() { "auto".into() } else { sizes.join(",") })
+            }
             Domain::CdSpeed => {
                 if value == "max" || value == "maximum" {
                     return Ok("max".into());
@@ -179,6 +207,30 @@ pub const MIN_CYCLES: u32 = 100;
 pub const MAX_CYCLES: u32 = 2_000_000;
 pub const MIN_FPS_CAP: u32 = 10;
 pub const MAX_FPS_CAP: u32 = 240;
+/// The most sizes Rust-DOS's `extra_vesa_modes` takes (`vesa_setup::MOST_SIZES`).
+pub const MAX_VESA_SIZES: usize = 16;
+const VESA_MODES_PRESETS: &[&str] = &["auto", "none", "1280x720", "1920x1080", "1920x1200", "2560x1440"];
+
+/// A size of `extra_vesa_modes` as Rust-DOS reads and writes it: 24 bits a
+/// pixel are its 32.
+fn vesa_size(text: &str) -> Option<String> {
+    let numbers = text.split('x').map(|n| n.parse().ok()).collect::<Option<Vec<u32>>>()?;
+    let (width, height, depth) = match numbers[..] {
+        [width, height] => (width, height, None),
+        [width, height, depth] => (width, height, Some(depth)),
+        _ => return None,
+    };
+    if !(320..=4096).contains(&width) || !(200..=4096).contains(&height) {
+        return None;
+    }
+    match depth {
+        None => Some(format!("{width}x{height}")),
+        Some(24) => Some(format!("{width}x{height}x32")),
+        Some(depth @ (8 | 15 | 16 | 32)) => Some(format!("{width}x{height}x{depth}")),
+        Some(_) => None,
+    }
+}
+
 /// The fastest CD-ROM drive Rust-DOS has (`cdrom::timing::MAX_RATED`).
 pub const MAX_CD_SPEED: u32 = 72;
 const FPS_CAP_PRESETS: &[u32] = &[30, 35, 50, 60, 70, 72, 75, 85, 100, 120, 144];
@@ -329,6 +381,8 @@ pub static SETTINGS: &[SettingDef] = &[
     SettingDef { section: "emulator", key: "floppy_disk_speed", label: "Floppy speed", domain: Domain::Choice(&["maximum", "fast", "medium", "slow"], &[]) },
     SettingDef { section: "emulator", key: "cd_pregap", label: "CD first pregap", domain: Domain::Choice(CD_PREGAP, &[]) },
     SettingDef { section: "emulator", key: "cd_speed", label: "CD-ROM speed", domain: Domain::CdSpeed },
+    SettingDef { section: "emulator", key: "extra_vesa_modes", label: "Extra VESA modes", domain: Domain::VesaModes },
+    SettingDef { section: "emulator", key: "vesa_memory", label: "VESA memory (MB)", domain: Domain::Choice(&["auto", "4", "8", "16", "32", "64"], &[]) },
     // [sound]
     SettingDef {
         section: "sound",
@@ -785,7 +839,7 @@ mod tests {
                     ("voodoo", "false"),
                     ("voodoo_model", "voodoo1"), ("voodoo_memory", "4"), ("powervr", "off"), ("reelmagic", "false"), ("composite", "auto"),
                     ("monochrome", "off"), ("hard_disk_speed", "fast"), ("floppy_disk_speed", "fast"), ("fps_cap", "auto"),
-                    ("renderer", "auto"), ("cd_pregap", "zeros"), ("cd_speed", "max"),
+                    ("renderer", "auto"), ("cd_pregap", "zeros"), ("cd_speed", "max"), ("extra_vesa_modes", "auto"), ("vesa_memory", "auto"),
                 ],
             ),
             (
@@ -803,7 +857,7 @@ mod tests {
             .map(|(section, keys)| (section.to_string(), keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
             .collect();
         let out = normalize_all(&input).unwrap();
-        assert_eq!(out.len(), 48, "Rust-DOS's KEYS has 48");
+        assert_eq!(out.len(), 50, "Rust-DOS's KEYS has 50");
         for (section, keys) in sent {
             for (key, value) in *keys {
                 assert!(out.iter().any(|(s, k, v)| s == section && k == key && v == value), "{section}.{key}={value}");
@@ -948,6 +1002,8 @@ mod tests {
         ("emulator", "fps_cap", &["auto", "off", "0", "10", "60", "240"]),
         ("emulator", "cd_pregap", &["zeros", "unreadable", "ZEROS", "Unreadable"]),
         ("emulator", "cd_speed", &["max", "maximum", "MAX", "1x", "1", "2x", "2", "8X", " 4x ", "72x", "72"]),
+        ("emulator", "extra_vesa_modes", &["auto", "none", "AUTO", "1920x1080", "1920x1080,1280x720x16", "none,1366X768x24", "auto 854x480"]),
+        ("emulator", "vesa_memory", &["auto", "Auto", "4", "8", "16", "32", "64"]),
         (
             "sound",
             "sbtype",
@@ -980,7 +1036,7 @@ mod tests {
     /// taken here, so a report from any setup Rust-DOS runs is accepted.
     #[test]
     fn takes_every_value_rust_dos_takes() {
-        assert_eq!(RUST_DOS_TAKES.len(), 48, "Rust-DOS's KEYS has 48");
+        assert_eq!(RUST_DOS_TAKES.len(), 50, "Rust-DOS's KEYS has 50");
         assert_eq!(RUST_DOS_TAKES.len(), SETTINGS.len());
         for def in SETTINGS {
             assert!(RUST_DOS_TAKES.iter().any(|(s, k, _)| *s == def.section && *k == def.key), "{} isn't in RUST_DOS_TAKES", def.id());
@@ -1007,6 +1063,29 @@ mod tests {
                 assert!(values.iter().any(|v| v.eq_ignore_ascii_case(&option)), "{section}.{key}={option}, which Rust-DOS doesn't take");
             }
         }
+    }
+
+    #[test]
+    fn extra_vesa_modes_takes_auto_none_and_sizes() {
+        for (value, stored) in [
+            ("AUTO", "auto"),
+            (" none ", "none"),
+            ("1920x1080, 1280X720x16", "1920x1080,1280x720x16"),
+            ("1366x768x24 none", "none,1366x768x32"),
+            ("auto,854x480,854x480", "854x480"),
+        ] {
+            assert_eq!(norm("emulator", "extra_vesa_modes", value).unwrap(), stored);
+        }
+        for bad in ["", "1080p", "1920", "1920x1080x12", "160x100", "5120x1440", "1x2x3x4", "true"] {
+            assert!(norm("emulator", "extra_vesa_modes", bad).is_err(), "{bad}");
+        }
+        let many: Vec<String> = (0..17).map(|i| format!("{}x480", 400 + 8 * i)).collect();
+        assert!(norm("emulator", "extra_vesa_modes", &many.join(",")).is_err());
+        let def = find("emulator", "extra_vesa_modes").unwrap();
+        for option in def.options().unwrap() {
+            assert_eq!(def.normalize(&option).unwrap(), option, "an offered value is stored as it is");
+        }
+        assert_eq!(def.group(), "machine");
     }
 
     #[test]

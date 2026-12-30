@@ -78,7 +78,7 @@ stops with an error if the database lacks an earlier migration.
 
 | Method & path | Who | |
 |---|---|---|
-| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`, 10 `cd_speed`, 11 `win32=auto`, 12 the Windows settings' new names and `windows_shims`, 13 `window_timers`, 14 `reelmagic`) |
+| `GET /schema` | all | Known settings, allowed values and form groups; `version` bumps when they change (2 added `win32_depth`, 3 `fps_cap`, 4 `win32_desktop`, `win32_locale`, `adlibgold`, `svga_toadforce` and `fps_cap=auto`, 5 `opl=auto`, `opl=dualopl2`, `sbtype=sbpro1` and `sbtype=gb`, 6 `renderer`, 7 `cd_pregap`, 8 `win32_locale` `ja-JP`, `zh-CN`, `ko-KR` and `zh-TW`, 9 `win32_depth` `24` and `32`, 10 `cd_speed`, 11 `win32=auto`, 12 the Windows settings' new names and `windows_shims`, 13 `window_timers`, 14 `reelmagic`, 15 `extra_vesa_modes` and `vesa_memory`) |
 | `GET /games?q=&platform=all\|dos\|windows&page=` | all | Search name, aliases and slug; `platform` keeps games with a version of that platform |
 | `POST /games/lookup` | all | `{"ra_md5": "…", "files": [{"name", "size", "crc32", "md5", "sha1"}]}` → matching versions with their `platform`, best first |
 | `GET /games/{slug}` | all | Game, versions, files, rating counts |
@@ -372,6 +372,16 @@ speed nearest the median wins, as for other numbers.
 (rust-dos#5670), the MPEG-1 card for DOS games that came in a version for
 it, such as Return to Zork and The Horde: `true`, or `false`, Rust-DOS's
 default. The usual versions of these games don't use the card.
+
+`emulator.extra_vesa_modes` is which VESA modes larger than 1024x768 DOS
+programs find: `auto`, Rust-DOS's default (1280x1024 and 1600x1200 on the
+Super VGA), `none`, for a game that stumbles over a longer list of modes,
+or up to 16 sizes with commas between them, such as `1920x1080` or
+`1280x720x16`. Sizes come beside those of `auto`, or alone with `none`
+before them. The almanac stores the value as Rust-DOS writes it.
+`emulator.vesa_memory` is the megabytes of video memory that all VESA modes
+have and that a game is told: `auto`, Rust-DOS's default (4, and more where
+an added size needs it), 4, 8, 16, 32 or 64.
 
 Rust-DOS sends those of its almanac keys (`KEYS` in
 `rust-dos/src/almanac.rs`) that were chosen with each report, and the

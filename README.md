@@ -381,9 +381,11 @@ as `1920x1080`, or `1280x720x16` with one of the depths 8, 15, 16 and 32
 (24 is stored as 32). Sizes come beside those of `auto`, or alone with
 `none` before them. The almanac stores the value as Rust-DOS writes it, and
 the form takes any size and suggests the ones in Rust-DOS's menus.
-`emulator.vesa_memory` is the megabytes of video memory that all VESA modes
-have and that a game is told: `auto`, Rust-DOS's default (4, and more where
-an added size needs it), 4, 8, 16, 32 or 64.
+`emulator.vesa_memory` is the megabytes of video memory of the VESA modes:
+`auto`, 4, 8, 16, 32 or 64. A number is what every mode has and what a game
+is told. With `auto`, Rust-DOS's default, a game is told 4, or more where an
+added size needs it, and a mode over 1024x768 on `machine=svga` has room for
+three pictures while it is set (64 MB at most), though the game is told less.
 
 Rust-DOS sends those of its almanac keys (`KEYS` in
 `rust-dos/src/almanac.rs`) that were chosen with each report, and the

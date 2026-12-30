@@ -376,9 +376,11 @@ default. The usual versions of these games don't use the card.
 `emulator.extra_vesa_modes` is which VESA modes larger than 1024x768 DOS
 programs find: `auto`, Rust-DOS's default (1280x1024 and 1600x1200 on the
 Super VGA), `none`, for a game that stumbles over a longer list of modes,
-or up to 16 sizes with commas between them, such as `1920x1080` or
-`1280x720x16`. Sizes come beside those of `auto`, or alone with `none`
-before them. The almanac stores the value as Rust-DOS writes it.
+or up to 16 sizes from 320x200 to 4096x4096 with commas between them, such
+as `1920x1080`, or `1280x720x16` with one of the depths 8, 15, 16 and 32
+(24 is stored as 32). Sizes come beside those of `auto`, or alone with
+`none` before them. The almanac stores the value as Rust-DOS writes it, and
+the form takes any size and suggests the ones in Rust-DOS's menus.
 `emulator.vesa_memory` is the megabytes of video memory that all VESA modes
 have and that a game is told: `auto`, Rust-DOS's default (4, and more where
 an added size needs it), 4, 8, 16, 32 or 64.

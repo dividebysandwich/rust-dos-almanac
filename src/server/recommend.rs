@@ -11,7 +11,9 @@
 //! default. Where nothing wins, the setting isn't recommended.
 //!
 //! A gamepad mapping is one report's as a whole (`gamepad_for`). A speed
-//! range is the medians of several (`speed_range_for`).
+//! range is the medians of several (`speed_range_for`). Yellow reports'
+//! ranges and touch settings count where no green one has any
+//! (`green_else_yellow`).
 
 use super::entities::{blessing, game, game_version, report, report_setting, user};
 use super::error::Result;
@@ -357,17 +359,29 @@ fn blessed_first(blessings: &[blessing::Model], version_id: Option<i32>) -> Vec<
     blessed
 }
 
+/// The green reports for which `of` finds something, with what it finds, or
+/// else the yellow ones: a game that runs with problems was still played
+/// at the speeds and with the finger its reports name.
+fn green_else_yellow<T>(reports: &[report::Model], of: impl Fn(&report::Model) -> Option<T>) -> Vec<(&report::Model, T)> {
+    let rated = |rating: Rating| -> Vec<(&report::Model, T)> {
+        reports.iter().filter(|r| r.rating == rating.as_str()).filter_map(|r| Some((r, of(r)?))).collect()
+    };
+    let green = rated(Rating::Green);
+    if green.is_empty() { rated(Rating::Yellow) } else { green }
+}
+
 /// How to play the game with a finger, for all its versions, from the
 /// visible `reports`: a blessed one's (`blessed_first`), or else what most
-/// of the green ones say (`Touch::most`).
+/// of the green ones say (`Touch::most`), or of the yellow ones where no
+/// green one says anything.
 fn touch_for(reports: &[report::Model], blessings: &[blessing::Model], version_id: Option<i32>) -> Option<Touch> {
     let of = |b: &blessing::Model| reports.iter().find(|r| r.id == b.report_id)?.touch();
     if let Some(touch) = blessed_first(blessings, version_id).into_iter().find_map(of) {
         return Some(touch);
     }
-    let mut green: Vec<&report::Model> = reports.iter().filter(|r| r.rating == Rating::Green.as_str()).collect();
-    green.sort_by_key(|r| std::cmp::Reverse((r.created_at, r.id)));
-    Touch::most(&green.into_iter().filter_map(report::Model::touch).collect::<Vec<_>>())
+    let mut said = green_else_yellow(reports, report::Model::touch);
+    said.sort_by_key(|(r, _)| std::cmp::Reverse((r.created_at, r.id)));
+    Touch::most(&said.into_iter().map(|(_, touch)| touch).collect::<Vec<_>>())
 }
 
 /// The game's gamepad mapping, one for all its versions, from the visible
@@ -398,7 +412,8 @@ fn gamepad_for(reports: &[report::Model], blessings: &[blessing::Model], version
 /// The speeds to run the game between, from the visible `reports`: those of
 /// the report blessed for `version_id`, or else for the game. Without any,
 /// the medians of the green reports' for the version, or for all of them
-/// where the version has few (`MIN_VERSION_RANGES`).
+/// where the version has few (`MIN_VERSION_RANGES`). The yellow reports'
+/// in the same way where no green one of the game has a range.
 fn speed_range_for(reports: &[report::Model], blessings: &[blessing::Model], version_id: Option<i32>) -> Option<SpeedRange> {
     let blessed = |key: i32| {
         let b = blessings.iter().find(|b| b.version_key == key)?;
@@ -407,13 +422,13 @@ fn speed_range_for(reports: &[report::Model], blessings: &[blessing::Model], ver
     if let Some(range) = version_id.and_then(blessed).or_else(|| blessed(0)) {
         return Some(range);
     }
-    let green = || reports.iter().filter(|r| r.rating == Rating::Green.as_str());
-    let of_version = green().filter(|r| version_id.is_some() && r.version_id == version_id);
-    let of_version: Vec<SpeedRange> = of_version.filter_map(report::Model::speed_range).collect();
+    let ranges = green_else_yellow(reports, report::Model::speed_range);
+    let of_version = ranges.iter().filter(|(r, _)| version_id.is_some() && r.version_id == version_id);
+    let of_version: Vec<SpeedRange> = of_version.map(|&(_, range)| range).collect();
     if of_version.len() >= MIN_VERSION_RANGES {
         return SpeedRange::median(&of_version);
     }
-    SpeedRange::median(&green().filter_map(report::Model::speed_range).collect::<Vec<_>>())
+    SpeedRange::median(&ranges.into_iter().map(|(_, range)| range).collect::<Vec<_>>())
 }
 
 /// `range`, unless the `settings` recommended run the game at another speed

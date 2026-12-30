@@ -938,6 +938,18 @@ async fn reports_hold_the_speeds_a_game_was_played_at() {
     let (s, r) = c.post("/api/v1/reports", fixed.clone(), "203.0.113.4").await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
 
+    // Yellow reports' ranges count until a green one has a range. A red
+    // one's never does.
+    for (ip, rating, r, answer) in [
+        (40, "red", range(700, 800), Value::Null),
+        (41, "yellow", range(30_000, 30_000), range(30_000, 30_000)),
+        (42, "green", Value::Null, range(30_000, 30_000)),
+    ] {
+        let (s, saved) = c.post("/api/v1/reports", report(rating, &r), &format!("203.0.113.{ip}")).await;
+        assert_eq!(s, StatusCode::OK, "{saved}");
+        assert_eq!(config().await["speed_range"], answer, "after a {rating} report");
+    }
+
     let mut last = Value::Null;
     for (n, (rating, r)) in [
         ("green", range(10_000, 60_000)),
@@ -999,6 +1011,20 @@ async fn reports_say_how_a_game_is_played_with_a_finger() {
     assert_eq!(config().await["touch"], Value::Null);
     let report = |rating: &str, touch: Value| json!({"game": "age", "rating": rating, "touch": touch});
     let both = json!({"direct_touch": "on", "touch_hold": "right"});
+    // Yellow reports count until a green one says something, even where
+    // more of them say something else. A red one never does.
+    let hidden = json!({"direct_touch": "hidden"});
+    for (ip, rating, touch, answer) in [
+        (40, "red", json!({"direct_touch": "off"}), Value::Null),
+        (41, "yellow", hidden.clone(), hidden.clone()),
+        (42, "yellow", hidden.clone(), hidden.clone()),
+        (43, "yellow", hidden.clone(), hidden.clone()),
+        (44, "green", Value::Null, hidden.clone()),
+    ] {
+        let (s, saved) = c.post("/api/v1/reports", report(rating, touch), &format!("203.0.113.{ip}")).await;
+        assert_eq!(s, StatusCode::OK, "{saved}");
+        assert_eq!(config().await["touch"], answer, "after a {rating} report");
+    }
     let mut last = Value::Null;
     for (n, (rating, touch, kept)) in [
         ("green", json!({"direct_touch": "off", "touch_hold": "right"}), json!({"direct_touch": "off"})),
